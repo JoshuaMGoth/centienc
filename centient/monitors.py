@@ -1168,9 +1168,10 @@ class MonitorEngine:
         vhost_map: dict[str, str] = {}
 
         if "nginx" in web_servers:
+            # -R follows symlinks: sites-enabled entries are usually symlinks into sites-available
             cfg_cmd = (
-                "grep -rn 'server_name\\|access_log' /etc/nginx/sites-enabled/ 2>/dev/null; "
-                "grep -rn 'server_name\\|access_log' /etc/nginx/conf.d/ 2>/dev/null"
+                "grep -Rn 'server_name\\|access_log' /etc/nginx/sites-enabled/ 2>/dev/null; "
+                "grep -Rn 'server_name\\|access_log' /etc/nginx/conf.d/ 2>/dev/null"
             )
             cfg_raw = await self._ssh_cmd(conn, cfg_cmd)
             _fd: dict[str, dict] = {}
@@ -1197,8 +1198,8 @@ class MonitorEngine:
 
         if "apache" in web_servers:
             cfg_cmd = (
-                "grep -rn 'ServerName\\|CustomLog' /etc/apache2/sites-enabled/ 2>/dev/null; "
-                "grep -rn 'ServerName\\|CustomLog' /etc/httpd/conf.d/ 2>/dev/null"
+                "grep -Rn 'ServerName\\|CustomLog' /etc/apache2/sites-enabled/ 2>/dev/null; "
+                "grep -Rn 'ServerName\\|CustomLog' /etc/httpd/conf.d/ 2>/dev/null"
             )
             cfg_raw = await self._ssh_cmd(conn, cfg_cmd)
             _fd2: dict[str, dict] = {}
@@ -1656,8 +1657,8 @@ class MonitorEngine:
             # Parse nginx/apache configs to find actual log paths
             if not raw.strip():
                 cfg_cmd = (
-                    "grep -rh 'access_log' /etc/nginx/sites-enabled/ /etc/nginx/conf.d/ 2>/dev/null; "
-                    "grep -rh 'CustomLog' /etc/apache2/sites-enabled/ /etc/httpd/conf.d/ 2>/dev/null"
+                    "grep -Rh 'access_log' /etc/nginx/sites-enabled/ /etc/nginx/conf.d/ 2>/dev/null; "
+                    "grep -Rh 'CustomLog' /etc/apache2/sites-enabled/ /etc/httpd/conf.d/ 2>/dev/null"
                 )
                 cfg_raw = await _ssh(cfg_cmd, timeout=10)
                 cfg_paths: list[str] = []
