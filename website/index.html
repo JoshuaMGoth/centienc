@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CentienC | Free Infrastructure Monitoring</title>
-    <meta name="description" content="CentienC is a free and open-source infrastructure monitoring tool for servers, websites, Proxmox, services, analytics, reports, and security visibility.">
+    <meta name="description" content="CentienC is a free open-source infrastructure monitoring tool for servers, websites, Proxmox, and services — with optional Pro analytics, reports, and visitor insights.">
     <meta name="keywords" content="free monitoring tool, open source monitoring, infrastructure monitoring, server monitoring, website monitoring, proxmox monitoring, self hosted monitoring, fail2ban monitoring, traffic analytics dashboard">
     <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
     <link rel="canonical" href="https://centienc.joshuagoth.com/">
@@ -80,6 +80,7 @@
                 <a href="#reports">Reports</a>
                 <a href="#how-it-works">How It Works</a>
                 <a href="#downloads">Downloads</a>
+                <a href="#pricing">Pricing</a>
                 <a href="#demo">Demo</a>
                 <a href="#iphone-app">iPhone App</a>
                 <a href="#faq">FAQ</a>
@@ -363,6 +364,90 @@
                 </div>
             </section>
 
+
+            <!-- ═══ Pricing ═══ -->
+            <section class="section" id="pricing">
+                <div class="section-heading reveal">
+                    <div class="section-title">Pricing</div>
+                    <h2>Free forever core. Pro when you need depth.</h2>
+                    <p>CentienC is open source and free to self-host. Pro unlocks the analytics, reporting, and visitor intelligence layer — delivered as an automatic license-activated add-on.</p>
+                </div>
+
+                <div class="cards-grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));max-width:960px;margin:0 auto">
+                    <article class="card reveal">
+                        <h3>Free</h3>
+                        <p style="font-size:2rem;font-weight:700;margin:8px 0">$0</p>
+                        <p style="font-size:13px;color:var(--text2)">forever · open source</p>
+                        <ul class="feature-list" style="margin:14px 0">
+                            <li>Unlimited servers, services &amp; websites</li>
+                            <li>Real-time uptime monitoring &amp; alerts</li>
+                            <li>Notifications (email, Slack, Discord, webhooks, push)</li>
+                            <li>Incidents, on-call, status pages &amp; badges</li>
+                            <li>Proxmox, PM2, fail2ban &amp; server metrics</li>
+                            <li>Community support</li>
+                        </ul>
+                        <div class="card-actions">
+                            <a class="button button-secondary" href="https://github.com/JoshuaMGoth/centienc/releases" target="_blank" rel="noreferrer">Download Free</a>
+                        </div>
+                    </article>
+
+                    <article class="card card-accent reveal reveal-delay-1" style="position:relative">
+                        <span style="position:absolute;top:-12px;right:16px;background:linear-gradient(90deg,#2d7ff9,#7c5cff);color:#fff;font-size:11px;font-weight:700;padding:3px 12px;border-radius:999px">MOST POPULAR</span>
+                        <h3>CentienC Pro</h3>
+                        <p style="font-size:2rem;font-weight:700;margin:8px 0">$79<span style="font-size:14px;font-weight:400;color:var(--text2)">/year</span></p>
+                        <p style="font-size:13px;color:var(--text2)">one license · all your servers</p>
+                        <ul class="feature-list" style="margin:14px 0">
+                            <li><strong>Everything in Free</strong></li>
+                            <li>Deep traffic analytics — pages, referrers, devices, geo, search queries</li>
+                            <li>Attack &amp; bot detection with classification</li>
+                            <li>Visitor analytics — real-time visitors, sessions, engagement</li>
+                            <li>Reports &amp; exports — CSV, HTML, PDF, scheduled digests</li>
+                            <li>AI infrastructure insights</li>
+                            <li>Priority support</li>
+                        </ul>
+                        <div class="card-actions" style="display:flex;flex-direction:column;gap:8px">
+                            <a class="button button-primary" href="/license/buy">Buy Pro — $79/yr</a>
+                            <div style="display:flex;gap:8px">
+                                <input id="trialEmail" type="email" placeholder="you@example.com" style="flex:1;padding:8px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:13px">
+                                <button class="button button-secondary" onclick="requestTrial()">14-Day Trial</button>
+                            </div>
+                            <div id="trialMsg" style="font-size:12px;color:var(--text2);min-height:16px"></div>
+                        </div>
+                    </article>
+
+                    <article class="card reveal reveal-delay-2" style="opacity:.75">
+                        <h3>Managed CentienC</h3>
+                        <p style="font-size:2rem;font-weight:700;margin:8px 0">—</p>
+                        <p style="font-size:13px;color:var(--text2)">we host it · you don't</p>
+                        <ul class="feature-list" style="margin:14px 0">
+                            <li>Fully managed CentienC instance</li>
+                            <li>We handle updates, backups &amp; uptime</li>
+                            <li>Pro features included</li>
+                        </ul>
+                        <div class="card-actions">
+                            <span class="button button-secondary disabled">Coming Soon</span>
+                            <p style="font-size:12px;color:var(--text2);margin-top:8px">Join the waitlist — <a href="mailto:me@joshuagoth.com?subject=Managed%20CentienC%20waitlist" style="color:var(--accent)">email me</a></p>
+                        </div>
+                    </article>
+                </div>
+
+                <p style="text-align:center;font-size:13px;color:var(--text2);margin-top:24px;max-width:640px;margin-left:auto;margin-right:auto">Pro is a license key emailed instantly after purchase — paste it into <strong>Admin → License</strong> and the Pro package downloads, installs, and activates automatically. Works on any self-hosted install; 7-day offline grace for air-gapped setups.</p>
+            </section>
+
+            <script>
+            async function requestTrial(){
+                const email=document.getElementById('trialEmail').value.trim();
+                const msg=document.getElementById('trialMsg');
+                if(!email||!email.includes('@')){msg.textContent='Enter a valid email';return}
+                msg.textContent='Sending…';
+                try{
+                    const r=await fetch('/license/trial-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
+                    const d=await r.json();
+                    msg.textContent=r.ok?(d.message||'Check your email for the trial key'):(d.detail||'Trial unavailable');
+                }catch(e){msg.textContent='Could not reach license server'}
+            }
+            </script>
+
             <!-- ═══ iPhone App ═══ -->
             <section class="section" id="iphone-app">
                 <div class="section-heading reveal">
@@ -457,8 +542,8 @@
                     <details class="faq-item reveal">
                         <summary>Is CentienC really free and open source?</summary>
                         <div class="faq-body">
-                            <p>Yes. CentienC is fully open-source under GNU GPLv3 and includes monitoring, analytics, reporting, and security visibility in the main project.</p>
-                            <p>You can self-host it, inspect the code, and run the complete platform without vendor lock-in.</p>
+                            <p>Yes. The CentienC core is fully open-source under GNU GPLv3 — monitoring, dashboards, notifications, incidents, and status pages are all free forever.</p>
+                            <p>Advanced analytics, reports, visitor analytics, and AI insights are available as CentienC Pro ($79/year) via a license-activated add-on. The core remains free and inspectable either way.</p>
                         </div>
                     </details>
 
@@ -479,7 +564,7 @@
                     <details class="faq-item reveal">
                         <summary>Does CentienC require license keys or online activation?</summary>
                         <div class="faq-body">
-                            <p>No. CentienC runs as a self-hosted open-source platform without license key activation.</p>
+                            <p>The free core needs no license key and never phones home. CentienC Pro uses a license key for the advanced analytics layer — it validates online once, caches locally, and includes a 7-day offline grace period for air-gapped installs.</p>
                             <p>Your monitoring stack stays under your control, and your data remains on your own infrastructure.</p>
                         </div>
                     </details>

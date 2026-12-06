@@ -66,6 +66,7 @@ PRO_WHEEL_PATH = os.environ.get("PRO_WHEEL_PATH", "")
 PRO_DOWNLOAD_BASE = os.environ.get("PRO_DOWNLOAD_BASE", "https://licenses.centienc.joshuagoth.com")
 STRIPE_SUCCESS_URL = os.environ.get("STRIPE_SUCCESS_URL", "https://centienc.joshuagoth.com/#pricing")
 STRIPE_CANCEL_URL = os.environ.get("STRIPE_CANCEL_URL", "https://centienc.joshuagoth.com/#pricing")
+PRO_PRICE_ID = os.environ.get("PRO_PRICE_ID", "")
 
 if STRIPE_SECRET:
     stripe.api_key = STRIPE_SECRET
@@ -588,6 +589,34 @@ async def create_checkout(payload: dict):
             metadata={"tier": "pro", "expires_days": "365", **({"domain": domain} if domain else {})},
         )
         return JSONResponse({"ok": True, "url": session.url, "id": session.id})
+    except Exception as exc:
+        logger.exception("Failed to create checkout session")
+        raise HTTPException(500, f"Stripe error: {exc}")
+
+
+@app.get("/buy")
+async def buy_pro(email: str = ""):
+    """Browser-friendly checkout: GET /buy?email=… → 303 redirect to Stripe.
+
+    Uses PRO_PRICE_ID env (the CentienC Pro annual price). Website 'Buy'
+    buttons link here directly.
+    """
+    if not STRIPE_SECRET:
+        raise HTTPException(500, "Checkout is not configured yet")
+    if not PRO_PRICE_ID:
+        raise HTTPException(500, "No Pro price configured")
+    try:
+        session = stripe.checkout.Session.create(
+            payment_method_types=["card"],
+            mode="payment",
+            line_items=[{"price": PRO_PRICE_ID, "quantity": 1}],
+            success_url=STRIPE_SUCCESS_URL,
+            cancel_url=STRIPE_CANCEL_URL,
+            customer_email=email or None,
+            metadata={"tier": "pro", "expires_days": "365"},
+        )
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(session.url, status_code=303)
     except Exception as exc:
         logger.exception("Failed to create checkout session")
         raise HTTPException(500, f"Stripe error: {exc}")
