@@ -122,7 +122,7 @@ async def _build_overview_payload() -> dict[str, Any]:
             "check_interval": settings.get("check_interval", "60"),
         },
         "incidents": incidents,
-        "license": {"mode": "proprietary", "pro_features": True},
+        "license": {"mode": "open_source", "pro_features": True},
     }
 
 
