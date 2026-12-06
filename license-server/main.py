@@ -112,6 +112,10 @@ def _db() -> sqlite3.Connection:
         )
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_activations_key ON pro_activations(key_text)")
+    try:
+        conn.execute("ALTER TABLE licenses ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass  # column already exists
     conn.commit()
     return conn
 
@@ -158,6 +162,12 @@ def _validate_key(key: str) -> dict:
             return {"valid": False, "message": "Invalid key signature"}
         pad = 4 - len(payload_b64) % 4
         payload = json.loads(base64.urlsafe_b64decode(payload_b64 + "=" * pad).decode())
+        with _db() as conn:
+            row = conn.execute(
+                "SELECT revoked FROM licenses WHERE key_text=?", (key,)
+            ).fetchone()
+            if row and row["revoked"]:
+                return {"valid": False, "message": "License revoked"}
         expires = payload.get("expires")
         if expires and date.fromisoformat(expires) < date.today():
             return {"valid": False, "tier": payload.get("tier"), "expires": expires,
@@ -331,6 +341,103 @@ async def validate_license(key: str):
 
 
 MAX_ACTIVATIONS = int(os.environ.get("MAX_ACTIVATIONS", "2"))
+
+
+# ─── Admin key management ─────────────────────────────────────────────────────
+
+def _require_admin(x_admin_token: str):
+    if not ADMIN_TOKEN or not hmac.compare_digest(x_admin_token, ADMIN_TOKEN):
+        raise HTTPException(403, "Invalid admin token")
+
+
+@app.get("/admin/keys")
+async def admin_keys(q: str = "", x_admin_token: str = Header(default="")):
+    """Search licenses by key fragment or email."""
+    _require_admin(x_admin_token)
+    with _db() as conn:
+        if q:
+            rows = conn.execute(
+                """SELECT key_text,email,tier,expires,revoked,created_at,stripe_id,
+                          (SELECT COUNT(*) FROM pro_activations a WHERE a.key_text=licenses.key_text) AS seats
+                   FROM licenses WHERE key_text LIKE ? OR email LIKE ? ORDER BY id DESC LIMIT 50""",
+                (f"%{q}%", f"%{q}%"),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT key_text,email,tier,expires,revoked,created_at,stripe_id,
+                          (SELECT COUNT(*) FROM pro_activations a WHERE a.key_text=licenses.key_text) AS seats
+                   FROM licenses ORDER BY id DESC LIMIT 50"""
+            ).fetchall()
+    return {"ok": True, "keys": [dict(r) for r in rows]}
+
+
+@app.post("/admin/revoke")
+async def admin_revoke(payload: dict, x_admin_token: str = Header(default="")):
+    _require_admin(x_admin_token)
+    key = (payload.get("key") or "").strip()
+    if not key:
+        raise HTTPException(400, "key required")
+    with _db() as conn:
+        cur = conn.execute("UPDATE licenses SET revoked=1 WHERE key_text=?", (key,))
+        conn.execute("DELETE FROM pro_activations WHERE key_text=?", (key,))
+    if cur.rowcount == 0:
+        raise HTTPException(404, "Key not found")
+    return {"ok": True, "revoked": True}
+
+
+@app.post("/admin/unrevoke")
+async def admin_unrevoke(payload: dict, x_admin_token: str = Header(default="")):
+    _require_admin(x_admin_token)
+    key = (payload.get("key") or "").strip()
+    if not key:
+        raise HTTPException(400, "key required")
+    with _db() as conn:
+        cur = conn.execute("UPDATE licenses SET revoked=0 WHERE key_text=?", (key,))
+    if cur.rowcount == 0:
+        raise HTTPException(404, "Key not found")
+    return {"ok": True, "revoked": False}
+
+
+@app.post("/admin/reset")
+async def admin_reset(payload: dict, x_admin_token: str = Header(default="")):
+    """Revoke an old key and issue a fresh one for the same email/tier/expiry."""
+    _require_admin(x_admin_token)
+    old_key = (payload.get("key") or "").strip()
+    email = (payload.get("email") or "").strip()
+    with _db() as conn:
+        row = None
+        if old_key:
+            row = conn.execute("SELECT * FROM licenses WHERE key_text=?", (old_key,)).fetchone()
+        elif email:
+            row = conn.execute(
+                "SELECT * FROM licenses WHERE email=? ORDER BY id DESC LIMIT 1", (email,)
+            ).fetchone()
+        if not row:
+            raise HTTPException(404, "No license found")
+        conn.execute("UPDATE licenses SET revoked=1 WHERE key_text=?", (row["key_text"],))
+        conn.execute("DELETE FROM pro_activations WHERE key_text=?", (row["key_text"],))
+        new_key = _generate_key(tier=row["tier"], domain=row["domain"], expires=row["expires"])
+        conn.execute(
+            "INSERT INTO licenses (key_text,email,tier,domain,expires,stripe_id) VALUES (?,?,?,?,?,?)",
+            (new_key, row["email"], row["tier"], row["domain"], row["expires"], row["stripe_id"]),
+        )
+    _send_license_email(row["email"], new_key, row["tier"], row["expires"], None)
+    return {"ok": True, "old_key": row["key_text"], "new_key": new_key, "email": row["email"]}
+
+
+@app.post("/admin/seats/reset")
+async def admin_seats_reset(payload: dict, x_admin_token: str = Header(default="")):
+    """Clear all activation seats for a key (customer re-installs everywhere)."""
+    _require_admin(x_admin_token)
+    key = (payload.get("key") or "").strip()
+    if not key:
+        raise HTTPException(400, "key required")
+    with _db() as conn:
+        cur = conn.execute("DELETE FROM pro_activations WHERE key_text=?", (key,))
+    return {"ok": True, "seats_cleared": cur.rowcount}
+
+
+MAX_ACTIVATIONS
 
 
 @app.post("/activate")
