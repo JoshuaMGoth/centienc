@@ -612,7 +612,8 @@ function renderServerPills(servers){
         const disk=m.disk?m.disk.used_pct.toFixed(1)+'%':'--';
         const diskC=(m.disk?.used_pct||0)<50?'g':(m.disk?.used_pct||0)<80?'a':'r';
         const conns=m.connections!=null?m.connections:'--';
-        return '<div class="server-pill" onclick="editServer('+s.id+')"><h4><span class="pill-dot '+dot+'"></span> '+esc(s.name)+'</h4><div style="font-size:.72em;color:rgba(255,255,255,.42);margin:-3px 0 8px">'+esc(s.host||'')+'</div><div class="pill-grid"><div class="pill-item"><div class="pill-val '+cpuC+'">'+cpu+'</div><div class="pill-lbl">CPU</div></div><div class="pill-item"><div class="pill-val '+memC+'">'+mem+'</div><div class="pill-lbl">Memory</div></div><div class="pill-item"><div class="pill-val '+diskC+'">'+disk+'</div><div class="pill-lbl">Disk</div></div><div class="pill-item"><div class="pill-val b">'+conns+'</div><div class="pill-lbl">Conns</div></div></div></div>';
+        const sshErr=ssh.error?'<div style="margin-top:6px;font-size:.68em;color:var(--yellow);line-height:1.3">⚠ SSH: '+esc(String(ssh.error).slice(0,80))+'</div>':'';
+        return '<div class="server-pill" onclick="editServer('+s.id+')"><h4><span class="pill-dot '+dot+'"></span> '+esc(s.name)+'</h4><div style="font-size:.72em;color:rgba(255,255,255,.42);margin:-3px 0 8px">'+esc(s.host||'')+'</div><div class="pill-grid"><div class="pill-item"><div class="pill-val '+cpuC+'">'+cpu+'</div><div class="pill-lbl">CPU</div></div><div class="pill-item"><div class="pill-val '+memC+'">'+mem+'</div><div class="pill-lbl">Memory</div></div><div class="pill-item"><div class="pill-val '+diskC+'">'+disk+'</div><div class="pill-lbl">Disk</div></div><div class="pill-item"><div class="pill-val b">'+conns+'</div><div class="pill-lbl">Conns</div></div></div>'+sshErr+'</div>';
     }).join('');
 }
 

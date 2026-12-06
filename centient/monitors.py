@@ -17,6 +17,7 @@ from typing import Any
 import asyncssh
 import httpx
 
+from . import __version__
 from .database import Database
 from .notifications import send_notification
 
@@ -436,6 +437,7 @@ class MonitorEngine:
         try:
             async with httpx.AsyncClient(
                 timeout=timeout, follow_redirects=follow, verify=verify_ssl,
+                headers={"User-Agent": f"CentienC-Monitor/{__version__}"},
             ) as client:
                 resp = await client.request(method, url)
                 status_code = resp.status_code
@@ -1457,6 +1459,7 @@ class MonitorEngine:
 
     _BOT_PATTERNS = re.compile(
         r'bot|spider|crawler|scrapy|curl|wget|python-requests|python-urllib|'
+        r'python-httpx|httpx/|centienc|'
         r'go-http|java/|perl/|libwww|nmap|masscan|zgrab|censys|shodan|'
         r'dataforseo|semrush|ahrefs|mj12bot|dotbot|blexbot|yandexbot|'
         r'bingbot|googlebot|duckduckbot|baiduspider|slurp|facebot|'
@@ -2510,6 +2513,8 @@ class MonitorEngine:
             item = await self.db.get_server(target_id)
             if item:
                 await self._check_server(item)
+                if item.get("ssh_user"):
+                    await self._poll_ssh(item)
         elif target_type == "service":
             item = await self.db.get_service(target_id)
             if item:

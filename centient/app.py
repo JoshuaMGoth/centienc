@@ -651,6 +651,13 @@ async def add_server(request: Request):
         except Exception as e:
             logger.warning("Auto-discovery failed for server %d: %s", sid, e)
 
+    # Populate live status + SSH metrics immediately so details show without
+    # waiting for the next monitoring cycle.
+    try:
+        await engine.check_now("server", sid)
+    except Exception as e:
+        logger.warning("Immediate check failed for new server %d: %s", sid, e)
+
     return {"ok": True, "id": sid, "discovered_sites": discovered_sites}
 
 
@@ -668,6 +675,10 @@ async def update_server(server_id: int, request: Request):
     ok = await db.update_server(server_id, data)
     if not ok:
         raise HTTPException(404, "Server not found")
+    # Drop the cached SSH connection and stale metrics so new credentials
+    # take effect on the next poll instead of reusing the old session.
+    engine._ssh_conns.pop(server_id, None)
+    engine.status_cache.pop(f"ssh:{server_id}", None)
     return {"ok": True}
 
 
@@ -679,6 +690,8 @@ async def delete_server(server_id: int, request: Request):
         raise HTTPException(404, "Server not found")
     # Clean cache
     engine.status_cache.pop(f"server:{server_id}", None)
+    engine.status_cache.pop(f"ssh:{server_id}", None)
+    engine._ssh_conns.pop(server_id, None)
     return {"ok": True}
 
 
