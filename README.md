@@ -14,6 +14,8 @@
   <img src="https://img.shields.io/badge/python-3.10+-green?style=flat-square" alt="Python">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="License"></a>
   <img src="https://img.shields.io/badge/RAM-~30MB-brightgreen?style=flat-square" alt="RAM">
+  <a href="https://centienc.joshuagoth.com"><img src="https://img.shields.io/badge/website-centienc.joshuagoth.com-blue?style=flat-square" alt="Website"></a>
+  <a href="https://centienc.joshuagoth.com/demo.html"><img src="https://img.shields.io/badge/demo-try it live-green?style=flat-square" alt="Live Demo"></a>
   <a href="https://joshuagoth.com/downloads/centienc/"><img src="https://img.shields.io/badge/downloads-joshuagoth.com-orange?style=flat-square" alt="Downloads"></a>
 </p>
 
@@ -25,7 +27,15 @@
 
 There are no separate agents to install on your monitored machines. CentienC connects to your servers via SSH to collect system metrics (CPU, RAM, disk, network, nginx, PM2, systemd, fail2ban) in real time. For Proxmox users, API token integration gives you container and VM stats alongside your servers.
 
-### Key Features
+### See it in action
+
+<p align="center">
+  <a href="https://centienc.joshuagoth.com/demo.html"><img src="docs/screenshots/demo.png" alt="CentienC interactive demo" width="860"></a>
+</p>
+
+<p align="center"><em><a href="https://centienc.joshuagoth.com/demo.html">Try the fully interactive live demo →</a> — simulated data, no install required.</em></p>
+
+### Key Features — Free core
 
 - **Server Monitoring** — ICMP ping, SSH-based CPU / RAM / disk / network / load metrics
 - **Website Monitoring** — HTTP/HTTPS checks with status code validation and SSL verification
@@ -52,6 +62,17 @@ There are no separate agents to install on your monitored machines. CentienC con
 - **Cross-Platform** — Linux, macOS, Windows, Proxmox LXC
 - **Two Modes** — System tray icon (desktop) or headless service
 - **Ultra-Low Footprint** — Single process, SQLite database, ~30 MB RAM
+
+### CentienC Pro (optional add-on)
+
+Everything above is free and open source. **CentienC Pro** ($79/year) is a license-activated add-on delivered as a separate package — the open-source repo contains no Pro code:
+
+- **Deep Traffic Analytics** — top pages, referrers, devices, OS, countries, search queries, UTM sources, and attack/bot classification parsed from your nginx/apache/Caddy logs over SSH — no JavaScript required
+- **Visitor Analytics** — JS beacon tracker with live visitors, per-page engagement (time on page, scroll depth), session journeys, custom events, and geo-IP
+- **Reports & Exports** — SLA/uptime reports, incident summaries, fail2ban reports, weekly digests, CSV / HTML / PDF export
+- **AI Insights** — optional DeepSeek-powered weekly infrastructure analysis
+
+Pro activates automatically: paste your license key into **Admin → License**, and the Pro package validates, downloads, installs, and enables itself. A **14-day free trial** (no credit card) is available at [centienc.joshuagoth.com/#pricing](https://centienc.joshuagoth.com/#pricing).
 
 ---
 
