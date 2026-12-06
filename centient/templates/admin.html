@@ -91,6 +91,7 @@ html,body{height:100%;font-family:var(--font);background:var(--bg);color:var(--t
     <div class="brand"><img class="logo" src="/static/centienc-logo.png" alt="CentienC logo"> Admin</div>
     <nav>
       <a href="#" onclick="showPage('general')" class="active" data-page="general">🔧 General</a>
+      <a href="#" onclick="showPage('license')" data-page="license">🔑 License</a>
       <a href="#" onclick="showPage('servers')" data-page="servers">🖥 Servers</a>
       <a href="#" onclick="showPage('websites')" data-page="websites">🌐 Websites</a>
       <a href="#" onclick="showPage('statuspages')" data-page="statuspages">📄 Status Pages</a>
@@ -277,6 +278,31 @@ html,body{height:100%;font-family:var(--font);background:var(--bg);color:var(--t
     </div>
 
     <!-- ABOUT -->
+    <div class="page" id="page-license">
+      <h2>CentienC Pro License</h2>
+      <div class="panel">
+        <h3>License Status</h3>
+        <div id="licStatus" style="font-size:13px;color:var(--text2);margin:8px 0">Loading…</div>
+      </div>
+      <div class="panel">
+        <h3>Activate Pro</h3>
+        <p style="font-size:12px;color:var(--text2);margin:4px 0 10px">Enter the license key from your purchase email. CentienC Pro adds deep analytics, reports, visitor analytics, and AI insights. Pro features download and install automatically.</p>
+        <div class="row"><label>License Key</label><input id="licKey" placeholder="CENT-…" style="flex:1;font-family:monospace"></div>
+        <div class="row"><label>Email for trial</label><input id="licTrialEmail" type="email" placeholder="you@example.com" style="flex:1"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+          <button class="btn" onclick="activateLicense()">Activate License</button>
+          <button class="btn secondary" onclick="requestTrial()">Start 14-Day Free Trial</button>
+          <button class="btn secondary" id="licInstallBtn" style="display:none" onclick="installPro()">Reinstall Pro Package</button>
+          <button class="btn danger" id="licDeactivateBtn" style="display:none" onclick="deactivateLicense()">Deactivate</button>
+        </div>
+        <div id="licMsg" style="font-size:12px;margin-top:10px;color:var(--text2)"></div>
+      </div>
+      <div class="panel">
+        <h3>Don't have a key?</h3>
+        <p style="font-size:13px;color:var(--text2)">Pro is $79/year — deep analytics, scheduled reports, visitor analytics, and AI insights.</p>
+        <a class="btn" href="https://centienc.joshuagoth.com/#pricing" target="_blank" style="text-decoration:none;display:inline-block;margin-top:8px">View Pricing &amp; Buy Pro</a>
+      </div>
+    </div>
     <div class="page" id="page-about">
       <h2>About</h2>
       <div class="panel" style="text-align:center;padding:40px 24px">
@@ -1071,6 +1097,7 @@ function showPage(p){
   if(p==='websites')loadWebsites();
   if(p==='proxmox')loadPveNodes();
   if(p==='statuspages')loadStatusPages();
+  if(p==='license')loadLicense();
   if(p==='about')loadAbout();
 }
 
@@ -1537,6 +1564,49 @@ async function loadAbout(){
   try{const r=await fetch('/api/health');const d=await r.json();if(d.version)document.getElementById('aboutVersion').textContent='v'+d.version}catch(e){}
 }
 
+async function loadLicense(){
+  const el=document.getElementById('licStatus'),msg=document.getElementById('licMsg');
+  try{
+    const d=await api('/api/license/status');
+    if(d.active){
+      el.innerHTML='<span style="color:var(--ok,#4ade80)">● Pro active</span>'+(d.plan?' — '+esc(d.plan):'')+(d.email?' ('+esc(d.email)+')':'')+(d.expires_at?' · expires '+esc(String(d.expires_at).slice(0,10)):'');
+      document.getElementById('licDeactivateBtn').style.display='';
+      document.getElementById('licInstallBtn').style.display='';
+    }else if(d.configured){
+      el.innerHTML='<span style="color:var(--warn,#fbbf24)">● Key saved — Pro package not active yet</span>';
+      document.getElementById('licInstallBtn').style.display='';
+    }else{
+      el.innerHTML='<span style="color:var(--text2)">○ Free tier — Pro features locked</span>';
+    }
+  }catch(e){el.textContent='Could not load license status'}
+}
+async function activateLicense(){
+  const key=document.getElementById('licKey').value.trim(),msg=document.getElementById('licMsg');
+  if(!key){msg.textContent='Enter a license key';return}
+  msg.textContent='Validating and installing…';
+  try{
+    const d=await api('/api/license/activate',{method:'POST',body:JSON.stringify({key})});
+    if(d.ok&&d.active){msg.textContent='Pro activated!';setTimeout(()=>location.reload(),1200)}
+    else if(d.restart_required){msg.textContent=d.message||'Restarting…';setTimeout(()=>location.reload(),8000)}
+    else{msg.textContent=d.error||'Activation failed';loadLicense()}
+  }catch(e){msg.textContent=e.message}
+}
+async function requestTrial(){
+  const email=document.getElementById('licTrialEmail').value.trim(),msg=document.getElementById('licMsg');
+  if(!email){msg.textContent='Enter your email for the trial key';return}
+  msg.textContent='Requesting trial key…';
+  try{const d=await api('/api/license/trial',{method:'POST',body:JSON.stringify({email})});msg.textContent=d.message||'Check your email'}
+  catch(e){msg.textContent=e.message}
+}
+async function installPro(){
+  const msg=document.getElementById('licMsg');msg.textContent='Downloading and installing Pro package…';
+  try{const d=await api('/api/license/install',{method:'POST'});msg.textContent=d.message||'Restarting…';setTimeout(()=>location.reload(),8000)}
+  catch(e){msg.textContent=e.message}
+}
+async function deactivateLicense(){
+  if(!confirm('Deactivate Pro? Pro features will be disabled.'))return;
+  try{await api('/api/license/deactivate',{method:'POST'});loadLicense()}catch(e){toast(e.message,'err')}
+}
 loadSettings();
 updateChannelFields();
 </script>

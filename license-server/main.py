@@ -318,6 +318,80 @@ async def validate_license(key: str):
     return {"ok": True, **result}
 
 
+@app.get("/pro-wheel/{key}")
+def pro_wheel(key: str):
+    """Serve the proprietary CentienC Pro wheel to holders of a valid license key.
+
+    Used by the in-app auto-installer: the app sends the customer's license
+    key and receives the wheel, then pip-installs and restarts itself.
+    """
+    if not PRO_WHEEL_PATH:
+        raise HTTPException(404, "Pro package not configured")
+    result = _validate_key(key)
+    if not result.get("valid"):
+        raise HTTPException(403, result.get("message", "Invalid license key"))
+    path = Path(PRO_WHEEL_PATH)
+    if not path.exists():
+        raise HTTPException(404, "Package file missing")
+    from fastapi.responses import FileResponse
+    return FileResponse(path, media_type="application/octet-stream", filename=path.name)
+
+
+# ─── Free trial ────────────────────────────────────────────────────────────────
+
+_TRIAL_DAYS = int(os.environ.get("TRIAL_DAYS", "14"))
+_trial_hits: dict[str, list[float]] = {}
+_TRIAL_MAX_PER_IP_PER_DAY = 5
+
+
+@app.post("/trial-key")
+async def trial_key(payload: dict, request: Request):
+    """Issue a no-credit-card Pro trial key, emailed to the requester.
+
+    Expects JSON: {"email": "user@example.com"}
+    Rate-limited per client IP to prevent abuse.
+    """
+    email = str(payload.get("email", "")).strip().lower()
+    if not email or "@" not in email or len(email) > 254:
+        raise HTTPException(400, "A valid email address is required")
+
+    ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
+    now = datetime.now().timestamp()
+    hits = [t for t in _trial_hits.get(ip, []) if now - t < 86400]
+    if len(hits) >= _TRIAL_MAX_PER_IP_PER_DAY:
+        raise HTTPException(429, "Too many trial requests — try again tomorrow")
+    hits.append(now)
+    _trial_hits[ip] = hits
+    if len(_trial_hits) > 10000:
+        _trial_hits.clear()
+
+    # One trial per email address per 30 days
+    cutoff = (date.today() - timedelta(days=30)).isoformat()
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT created_at FROM licenses WHERE email=? AND stripe_id='trial' AND created_at >= ? ORDER BY id DESC LIMIT 1",
+            (email, cutoff),
+        ).fetchone()
+    if row:
+        raise HTTPException(429, "A trial was already issued to this email in the last 30 days")
+
+    expires = (date.today() + timedelta(days=_TRIAL_DAYS)).isoformat()
+    key = _generate_key(tier="pro", expires=expires)
+
+    with _db() as conn:
+        try:
+            conn.execute(
+                "INSERT INTO licenses (key_text, email, tier, expires, stripe_id) VALUES (?,?,?,?,?)",
+                (key, email, "pro", expires, "trial"),
+            )
+        except sqlite3.IntegrityError:
+            pass
+
+    _send_license_email(email, key, "pro", expires)
+    logger.info("Trial license issued to %s (expires %s)", email, expires)
+    return {"ok": True, "expires": expires, "days": _TRIAL_DAYS}
+
+
 class TestEmailRequest(BaseModel):
     email: str
     tier: str = "pro"

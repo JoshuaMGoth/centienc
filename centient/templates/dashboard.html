@@ -290,7 +290,7 @@ body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);co
         <div class="header-sub" id="headerSub">Loading…</div>
     </div>
     <div class="header-right">
-        <div class="header-links"><a href="/map">🗺️ Map</a><a href="/tv">📺 TV</a><a href="/analytics">📊 Analytics</a><a href="/visitors">👥 Visitors</a><a href="/reports">📋 Reports</a><a href="/troubleshoot">🛠️ Troubleshoot</a><a href="/updates">📣 Updates</a></div>
+        <div class="header-links"><a href="/map">🗺️ Map</a><a href="/tv">📺 TV</a><a href="/analytics" id="navAnalytics" style="display:none">📊 Analytics</a><a href="/visitors" id="navVisitors" style="display:none">👥 Visitors</a><a href="/reports" id="navReports" style="display:none">📋 Reports</a><a href="/troubleshoot">🛠️ Troubleshoot</a><a href="/updates">📣 Updates</a></div>
         <div class="uptime-badge" id="pm2Badge">⚙ PM2: --</div>
         <span class="ws-dot disconnected" id="wsDot" title="WebSocket"></span>
         <div id="clock">--:--:--</div>
@@ -595,6 +595,8 @@ function renderDashboard(data){
     renderBans(fb);
     renderServices(data);
     renderDeviceChart(data.device_types||{});
+    const proOn=!!(data.license&&data.license.pro_features);
+    ['navAnalytics','navVisitors','navReports'].forEach(id=>{const el=document.getElementById(id);if(el)el.style.display=proOn?'':'none'});
     document.getElementById('lastUp').textContent='just now';
 }
 

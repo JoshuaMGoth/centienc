@@ -1,287 +1,165 @@
-"""centienc_pro — CentienC Pro plugin.
+"""CentienC Pro — closed-source feature pack.
 
-Registers analytics and reports API routes when a valid Pro license is active.
-Called by centient.app lifespan: register_pro(app, db, engine)
-
-Keep this package in a PRIVATE repository / private wheel index.
-Distribute only to customers with a valid CentienC Pro license.
-
-Install alongside centient to unlock Pro features:
-    pip install centienc-pro
+Loaded by centient at startup when a Pro license key is configured.
+All Pro features (deep analytics, reports, visitor analytics, AI
+insights) live only in this wheel; the open-source core contains no
+Pro implementation code.
 """
-
 from __future__ import annotations
 
+import asyncio
 import logging
-from datetime import datetime, timezone
+from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+
+from . import license as _lic
 
 logger = logging.getLogger("centienc_pro")
 
-# Must match the centient version this plugin was built for.
-# Bump together whenever centient makes breaking API changes.
-_PLUGIN_VERSION = "1.8.0"
-_CENTIENT_MIN = "1.8.0"
+_db = None
+_engine = None
+_registered = False
+_reval_task = None
+_va_task = None
 
 
-def register_pro(app=None, db=None, engine=None):
-    """Register Pro routes (analytics + reports) into the running CentienC app.
+def _require_pro():
+    """FastAPI dependency: 402 unless the license is currently valid."""
+    if not _lic.is_active():
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "error": "pro_required",
+                "message": "This feature requires a CentienC Pro license.",
+                "upgrade_url": "https://centienc.joshuagoth.com/#pricing",
+            },
+        )
 
-    Called dynamically by centient.app during lifespan startup when a valid
-    Pro license is detected. Imports centient utilities here (not at module
-    level) to avoid circular imports during package load.
-    """
-    from centient.app import _require_auth_or_401, _require_pro
-    from centient.reports import build_report_data, export_csv, export_html, export_pdf_html
 
-    # Sanity-check version compatibility at load time so mismatches are obvious
-    try:
-        from centient import __version__ as _core_ver
-        from packaging.version import Version
-        if Version(_core_ver) < Version(_CENTIENT_MIN):
-            logger.warning(
-                "centienc_pro %s requires centient>=%s but found %s — "
-                "pro features may misbehave. Upgrade centient.",
-                _PLUGIN_VERSION, _CENTIENT_MIN, _core_ver,
-            )
-    except Exception:
-        pass
+def is_pro_active() -> bool:
+    return _lic.is_active()
 
-    router = APIRouter()
 
-    # ── Analytics ───────────────────────────────────────────────────────────
+def license_status() -> dict:
+    return _lic.status()
 
-    @router.get("/api/analytics")
-    async def api_analytics(request: Request):
-        """Deep nginx log parse for web analytics.
 
-        Query params:
-            server_id  (int)           – SSH server to read from
-            website_id (int, optional) – auto-selects server and log_path
-            days       (int, default 30)
-        """
-        await _require_auth_or_401(request)
-        await _require_pro(request)
-        days = max(1, min(int(request.query_params.get("days", "30")), 365))
-
-        log_path: str | None = None
-        website_id_str = request.query_params.get("website_id", "").strip()
-        server_id_str = request.query_params.get("server_id", "").strip()
-
-        website: dict | None = None
-        if website_id_str:
+async def _revalidate_loop():
+    while True:
+        await asyncio.sleep(_lic.REVALIDATE_SECONDS)
+        key = _lic.current_key()
+        if key:
             try:
-                website_id_int = int(website_id_str)
-            except ValueError:
-                raise HTTPException(400, "website_id must be an integer")
-            websites = await db.list_websites()
-            website = next((w for w in websites if w["id"] == website_id_int), None)
-            if not website:
-                raise HTTPException(404, "Website not found")
-            lp = website.get("log_path") or ""
-            # Validate log_path to prevent path traversal
-            if lp and lp.startswith("/") and ".." not in lp and "\x00" not in lp:
-                log_path = lp
-            if not server_id_str:
-                server_id_str = str(website.get("server_id") or "")
+                await _lic.validate_key(key, force=True)
+                logger.info("pro license revalidated: active=%s", _lic.is_active())
+            except Exception as e:
+                logger.warning("pro revalidation failed: %s", e)
 
-        if not server_id_str:
-            servers_all = await db.list_servers()
-            if len(servers_all) == 1:
-                server_id_str = str(servers_all[0]["id"])
-            else:
-                return {
-                    "ok": False,
-                    "error": "No server linked to this website. Open Admin → Websites and set a Server, or link an SSH server to enable traffic analytics.",
-                    "pages": [], "topics": [], "sections": [], "traffic_by_day": [],
-                    "traffic_by_hour": [0] * 24, "status_codes": {}, "top_ips": [],
-                    "referrers": [], "devices": {"mobile": 0, "desktop": 0, "bot": 0, "tablet": 0},
-                    "totals": {"views": 0, "unique_visitors": 0, "avg_daily": 0, "peak_hour": 0},
-                    "traffic_by_weekday": [0] * 7, "heatmap": [[0] * 24 for _ in range(7)],
-                    "browsers": [], "traffic_sources": {"search": 0, "social": 0, "direct": 0, "referral": 0},
-                    "search_queries": [], "new_vs_returning": {"new": 0, "returning": 0},
-                    "trending_pages": [], "page_timelines": {}, "unique_by_day": [],
-                    "error_breakdown": {}, "hack_attempts": [], "attacking_ips": [],
-                    "scanner_uas": [], "bot_categories": {}, "method_distribution": {},
-                    "http_versions": {},
-                }
 
+async def _va_cleanup_loop():
+    """Mirror of the core cleanup loop — kept here so core needs no VA code."""
+    while True:
         try:
-            server_id_int = int(server_id_str)
-        except ValueError:
-            raise HTTPException(400, "server_id must be an integer")
+            await asyncio.sleep(3600)
+            if _db is not None:
+                await _db.va_cleanup()
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            logger.warning("va cleanup failed: %s", e)
 
-        servers = await db.list_servers()
-        server = next((s for s in servers if s["id"] == server_id_int), None)
-        if not server:
-            raise HTTPException(404, "Server not found")
 
-        if not log_path and website:
-            url = website.get("url") or ""
-            url_host = url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0].lower()
-            try:
-                detection = await engine.detect_web_server(server, url_host=url_host)
-                suggested = detection.get("suggested_path")
-                if suggested and suggested.startswith("/") and ".." not in suggested and "\x00" not in suggested:
-                    log_path = suggested
-                    await db.update_website(website["id"], {"log_path": suggested})
-                    logger.info("Auto-detected log path %s for website %s", suggested, website.get("name"))
-            except Exception as exc:
-                logger.debug("Log path auto-detection failed for %s: %s", website.get("name"), exc)
+async def register_pro(app: FastAPI, db: Any = None, engine: Any = None):
+    """Entry point called by centient lifespan.
 
-        logger.info("ANALYTICS: server=%s log_path=%r website=%s",
-                    server.get("name"), log_path, website.get("name") if website else None)
-        result = await engine.get_analytics(server, days=days, log_path=log_path)
-        return {"ok": True, **result}
+    Validates the configured license key, then mounts all Pro routers
+    behind the _require_pro dependency. If no key is configured or the
+    key is invalid, no Pro routes are registered.
+    """
+    global _db, _engine, _registered, _reval_task, _va_task
+    _db, _engine = db, engine
+    _lic._init(db)
 
-    # ── Reports ─────────────────────────────────────────────────────────────
+    key = ""
+    if db is not None:
+        try:
+            key = (await db.get_setting("pro_license_key") or "").strip()
+        except Exception:
+            key = ""
+    if not key:
+        logger.info("no pro_license_key configured — Pro features disabled")
+        return False
 
-    @router.get("/api/reports/summary")
-    async def api_reports_summary(request: Request):
-        """Overview report data for all targets."""
-        await _require_auth_or_401(request)
-        await _require_pro(request)
-        days = max(1, min(int(request.query_params.get("days", "7")), 365))
-        data = await build_report_data(db, engine, "overview", days)
-        return {"ok": True, **data}
+    result = await _lic.validate_key(key, force=True)
+    if not result.get("valid"):
+        logger.warning("pro license invalid (%s) — Pro features disabled", result.get("error"))
+        return False
 
-    @router.get("/api/reports/detail/{target_type}/{target_id}")
-    async def api_reports_detail(request: Request, target_type: str, target_id: int):
-        """Drillable detail report for a single target."""
-        await _require_auth_or_401(request)
-        await _require_pro(request)
-        if target_type not in ("server", "website", "service"):
-            raise HTTPException(400, "target_type must be server, website, or service")
-        days = max(1, min(int(request.query_params.get("days", "7")), 365))
+    # init submodules with core handles
+    from . import va, analytics, ai, engine_ext
+    for mod in (va, analytics, ai):
+        mod._init(db, engine)
 
-        if target_type == "server":
-            targets = {s["id"]: s["name"] for s in await db.list_servers()}
-        elif target_type == "website":
-            targets = {w["id"]: w["name"] for w in await db.list_websites()}
-        else:
-            targets = {s["id"]: s["name"] for s in await db.list_services()}
-        target_name = targets.get(target_id, f"#{target_id}")
+    deps = [Depends(_require_pro)]
+    app.include_router(va.app, dependencies=deps)
+    app.include_router(analytics.app, dependencies=deps)
+    app.include_router(ai.app, dependencies=deps)
+    app.include_router(_pages_router(), dependencies=deps)
 
-        daily_raw = await db.get_daily_summary(target_type, target_id, days)
-        hourly_raw = await db.get_hourly_summary(target_type, target_id, min(days, 3))
-        timeline_raw = await db.get_status_timeline(target_type, target_id, days)
-        incidents_raw = await db.get_incidents_for_period(days, target_type, target_id)
-        incidents = [{**inc, "target_name": target_name} for inc in incidents_raw]
+    _reval_task = asyncio.create_task(_revalidate_loop())
+    _va_task = asyncio.create_task(_va_cleanup_loop())
+    _registered = True
+    logger.info("CentienC Pro activated (plan=%s)", _lic.status().get("plan"))
+    return True
 
-        daily_data = [
-            {
-                "date": d["day"],
-                "uptime_pct": d["uptime_pct"],
-                "avg_response": d["avg_response"],
-                "min_response": d["min_response"],
-                "max_response": d["max_response"],
-                "checks": d["checks"],
-                "up_checks": d["up_count"],
-                "down_checks": d["checks"] - d["up_count"],
-            }
-            for d in daily_raw
-        ]
-        hourly_data = [
-            {
-                "hour": int(h["hour"].split(" ")[1].split(":")[0]),
-                "avg_response": h["avg_response"],
-                "checks": h["checks"],
-            }
-            for h in hourly_raw
-        ]
-        recent_checks = [
-            {
-                "timestamp": t["checked_at"],
-                "status": t["status"],
-                "response_time": t["response_time"],
-            }
-            for t in timeline_raw[:50]
-        ]
 
-        total_checks = sum(d["checks"] for d in daily_data)
-        up_checks = sum(d["up_checks"] for d in daily_data)
-        all_avg = [d["avg_response"] for d in daily_data if d["avg_response"] is not None]
-        all_max = [d["max_response"] for d in daily_data if d["max_response"] is not None]
-        totals = {
-            "uptime_pct": round(up_checks / total_checks * 100, 2) if total_checks else 100.0,
-            "total_checks": total_checks,
-            "avg_response": round(sum(all_avg) / len(all_avg), 2) if all_avg else None,
-            "max_response": max(all_max) if all_max else None,
-            "total_incidents": len(incidents),
-        }
+def _pages_router():
+    from fastapi import APIRouter
+    from fastapi.responses import FileResponse, RedirectResponse
+    from pathlib import Path
+    from centient.app import _require_auth
 
-        return {
-            "ok": True,
-            "target_type": target_type,
-            "target_id": target_id,
-            "target_name": target_name,
-            "days": days,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "totals": totals,
-            "daily_data": daily_data,
-            "hourly_data": hourly_data,
-            "recent_checks": recent_checks,
-            "incidents": incidents,
-        }
+    r = APIRouter()
+    tpl_dir = Path(__file__).parent / "templates"
 
-    @router.get("/api/reports/incidents")
-    async def api_reports_incidents(request: Request):
-        """Incident report, optionally filtered by target."""
-        await _require_auth_or_401(request)
-        await _require_pro(request)
-        days = max(1, min(int(request.query_params.get("days", "7")), 365))
-        tt = request.query_params.get("target_type")
-        tid_str = request.query_params.get("target_id")
-        tid = int(tid_str) if tid_str else None
-        if tt and tt not in ("server", "website", "service"):
-            raise HTTPException(400, "target_type must be server, website, or service")
-        data = await build_report_data(db, engine, "incidents", days, tt, tid)
-        return {"ok": True, **data}
+    async def _guard(request: Request):
+        if _db is not None:
+            setup_done = await _db.get_setting("setup_complete", "false")
+            if setup_done != "true":
+                return RedirectResponse("/setup")
+            auth_enabled = await _db.get_setting("auth_enabled", "false")
+            if auth_enabled == "true":
+                user = await _require_auth(request)
+                if user is None:
+                    return RedirectResponse("/login")
+        return None
 
-    @router.get("/api/reports/bans")
-    async def api_reports_bans(request: Request):
-        """Fail2ban report across all servers."""
-        await _require_auth_or_401(request)
-        await _require_pro(request)
-        days = max(1, min(int(request.query_params.get("days", "7")), 365))
-        data = await build_report_data(db, engine, "bans", days)
-        return {"ok": True, **data}
+    @r.get("/reports")
+    async def reports_page(request: Request):
+        g = await _guard(request)
+        if g is not None:
+            return g
+        return FileResponse(tpl_dir / "reports.html")
 
-    @router.get("/api/reports/export")
-    async def api_reports_export(request: Request):
-        """Export a report as CSV, HTML, or PDF."""
-        await _require_auth_or_401(request)
-        await _require_pro(request)
-        fmt = request.query_params.get("format", "csv").lower()
-        if fmt not in ("csv", "html", "pdf"):
-            raise HTTPException(400, "format must be csv, html, or pdf")
-        report_type = request.query_params.get("report_type", "overview")
-        days = max(1, min(int(request.query_params.get("days", "7")), 365))
-        tt = request.query_params.get("target_type")
-        tid_str = request.query_params.get("target_id")
-        tid = int(tid_str) if tid_str else None
+    @r.get("/visitors")
+    async def visitors_page(request: Request):
+        g = await _guard(request)
+        if g is not None:
+            return g
+        return FileResponse(tpl_dir / "visitors.html")
 
-        data = await build_report_data(db, engine, report_type, days, tt, tid)
-        settings = await db.get_all_settings()
-        title = f"{settings.get('app_title', 'CentienC')} — {report_type.title()} Report"
+    @r.get("/analytics")
+    async def analytics_page(request: Request):
+        g = await _guard(request)
+        if g is not None:
+            return g
+        return FileResponse(tpl_dir / "analytics.html")
 
-        if fmt == "csv":
-            content = export_csv(data)
-            return Response(
-                content, media_type="text/csv",
-                headers={"Content-Disposition": f'attachment; filename="centienc-{report_type}-report.csv"'},
-            )
-        elif fmt == "html":
-            content = export_html(data, title)
-            return Response(
-                content, media_type="text/html",
-                headers={"Content-Disposition": f'attachment; filename="centienc-{report_type}-report.html"'},
-            )
-        else:  # pdf
-            content = export_pdf_html(data, title)
-            return HTMLResponse(content)
+    return r
 
-    app.include_router(router)
-    logger.info("centienc_pro v%s: analytics + reports routes registered", _PLUGIN_VERSION)
+
+async def shutdown():
+    for t in (_reval_task, _va_task):
+        if t:
+            t.cancel()

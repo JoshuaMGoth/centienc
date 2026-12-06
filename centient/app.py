@@ -33,7 +33,6 @@ from .auth import (
 from .database import Database
 from .monitors import MonitorEngine
 from .notifications import send_notification, test_channel
-from .reports import build_report_data, export_csv, export_html, export_pdf_html
 
 logger = logging.getLogger("centient.app")
 
@@ -55,7 +54,7 @@ engine: MonitorEngine | None = None
 # WebSocket connection manager
 _ws_clients: set[WebSocket] = set()
 _ws_broadcast_task: asyncio.Task | None = None
-_va_cleanup_task: asyncio.Task | None = None
+_pro_task: Any = None
 
 
 async def _build_overview_payload() -> dict[str, Any]:
@@ -122,23 +121,23 @@ async def _build_overview_payload() -> dict[str, Any]:
             "check_interval": settings.get("check_interval", "60"),
         },
         "incidents": incidents,
-        "license": {"mode": "open_source", "pro_features": True},
+        "license": _pro_status(),
     }
 
 
-async def _va_cleanup_loop() -> None:
-    """Purge visitor-analytics data older than the retention window, hourly."""
-    while True:
-        try:
-            await asyncio.sleep(3600)
-            if db is not None:
-                removed = await db.va_cleanup(90)
-                if removed:
-                    logger.info("VA cleanup removed %d rows", removed)
-        except asyncio.CancelledError:
-            break
-        except Exception as exc:
-            logger.debug("VA cleanup error: %s", exc)
+
+def _pro_status() -> dict[str, Any]:
+    """Public license/entitlement info embedded in overview + health."""
+    try:
+        import centienc_pro
+        st = centienc_pro.license_status() if hasattr(centienc_pro, "license_status") else {}
+        active = bool(st.get("active")) if st else centienc_pro.is_pro_active()
+        return {"mode": "pro" if active else "free",
+                "pro_features": active,
+                "plan": st.get("plan"), "email": st.get("email"),
+                "expires_at": st.get("expires_at")}
+    except Exception:
+        return {"mode": "free", "pro_features": False}
 
 
 async def _ws_broadcast_loop() -> None:
@@ -199,16 +198,20 @@ async def lifespan(application: FastAPI):
     engine = MonitorEngine(db)
     await engine.start()
 
-    global _ws_broadcast_task, _va_cleanup_task
+    global _ws_broadcast_task, _pro_task
     _ws_broadcast_task = asyncio.create_task(_ws_broadcast_loop())
-    _va_cleanup_task = asyncio.create_task(_va_cleanup_loop())
+    _pro_task = await _try_register_pro(app, db, engine)
 
     logger.info("CentienC v%s started", __version__)
     yield
     if _ws_broadcast_task:
         _ws_broadcast_task.cancel()
-    if _va_cleanup_task:
-        _va_cleanup_task.cancel()
+    if _pro_task:
+        try:
+            from centienc_pro import shutdown as _pro_shutdown
+            await _pro_shutdown()
+        except Exception:
+            pass
     await engine.stop()
     logger.info("CentienC shut down")
 
@@ -401,25 +404,6 @@ async def tv_page(request: Request):
     return _serve_template("tv.html")
 
 
-@app.get("/analytics", response_class=HTMLResponse)
-async def analytics_page(request: Request):
-    # Analytics page removed — all analytics are now consolidated in Reports
-    return RedirectResponse("/reports")
-
-
-@app.get("/reports", response_class=HTMLResponse)
-async def reports_page(request: Request):
-    setup_done = await db.get_setting("setup_complete", "false")
-    if setup_done != "true":
-        return RedirectResponse("/setup")
-    auth_enabled = await db.get_setting("auth_enabled", "false")
-    if auth_enabled == "true":
-        user = await _require_auth(request)
-        if user is None:
-            return RedirectResponse("/login")
-    return _serve_template("reports.html")
-
-
 @app.get("/troubleshoot", response_class=HTMLResponse)
 async def troubleshoot_page(request: Request):
     setup_done = await db.get_setting("setup_complete", "false")
@@ -445,18 +429,6 @@ async def updates_page(request: Request):
             return RedirectResponse("/login")
     return _serve_template("updates.html")
 
-
-@app.get("/visitors", response_class=HTMLResponse)
-async def visitors_page(request: Request):
-    setup_done = await db.get_setting("setup_complete", "false")
-    if setup_done != "true":
-        return RedirectResponse("/setup")
-    auth_enabled = await db.get_setting("auth_enabled", "false")
-    if auth_enabled == "true":
-        user = await _require_auth(request)
-        if user is None:
-            return RedirectResponse("/login")
-    return _serve_template("visitors.html")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1143,7 +1115,12 @@ async def website_detail(website_id: int, request: Request):
         return result
 
     try:
-        detail = await engine.get_site_detail(server, website, minutes=minutes)
+        from centienc_pro import engine_ext
+    except ImportError:
+        result["drilldown_reason"] = "Site analytics require a CentienC Pro license."
+        return result
+    try:
+        detail = await engine_ext.get_site_detail(engine, server, website, minutes=minutes)
         result["has_logs"] = True
         result.update(detail)
     except Exception as exc:
@@ -1384,252 +1361,6 @@ async def test_push(request: Request):
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  Web Analytics API
-# ═══════════════════════════════════════════════════════════════════
-
-@app.get("/api/analytics")
-async def api_analytics(request: Request):
-    """Deep nginx log parse for web analytics.
-
-    Query params:
-        server_id  (int)           – SSH server to read from
-        website_id (int, optional) – auto-selects server and log_path
-        days       (int, default 30)
-    """
-    await _require_auth_or_401(request)
-    days = max(1, min(int(request.query_params.get("days", "30")), 365))
-
-    log_path: str | None = None
-    website_id_str = request.query_params.get("website_id", "").strip()
-    server_id_str = request.query_params.get("server_id", "").strip()
-
-    website: dict | None = None
-    if website_id_str:
-        try:
-            website_id_int = int(website_id_str)
-        except ValueError:
-            raise HTTPException(400, "website_id must be an integer")
-        websites = await db.list_websites()
-        website = next((w for w in websites if w["id"] == website_id_int), None)
-        if not website:
-            raise HTTPException(404, "Website not found")
-        lp = website.get("log_path") or ""
-        # Validate log_path to prevent path traversal
-        if lp and lp.startswith("/") and ".." not in lp and "\x00" not in lp:
-            log_path = lp
-        if not server_id_str:
-            server_id_str = str(website.get("server_id") or "")
-
-    if not server_id_str:
-        servers_all = await db.list_servers()
-        if len(servers_all) == 1:
-            server_id_str = str(servers_all[0]["id"])
-        else:
-            return {
-                "ok": False,
-                "error": "No server linked to this website. Open Admin → Websites and set a Server, or link an SSH server to enable traffic analytics.",
-                "pages": [], "topics": [], "sections": [], "traffic_by_day": [],
-                "traffic_by_hour": [0] * 24, "status_codes": {}, "top_ips": [],
-                "referrers": [], "devices": {"mobile": 0, "desktop": 0, "bot": 0, "tablet": 0},
-                "totals": {"views": 0, "unique_visitors": 0, "avg_daily": 0, "peak_hour": 0},
-                "traffic_by_weekday": [0] * 7, "heatmap": [[0] * 24 for _ in range(7)],
-                "browsers": [], "traffic_sources": {"search": 0, "social": 0, "direct": 0, "referral": 0},
-                "search_queries": [], "new_vs_returning": {"new": 0, "returning": 0},
-                "trending_pages": [], "page_timelines": {}, "unique_by_day": [],
-                "error_breakdown": {}, "hack_attempts": [], "attacking_ips": [],
-                "scanner_uas": [], "bot_categories": {}, "method_distribution": {},
-                "http_versions": {},
-            }
-
-    try:
-        server_id_int = int(server_id_str)
-    except ValueError:
-        raise HTTPException(400, "server_id must be an integer")
-
-    servers = await db.list_servers()
-    server = next((s for s in servers if s["id"] == server_id_int), None)
-    if not server:
-        raise HTTPException(404, "Server not found")
-
-    if not log_path and website:
-        url = website.get("url") or ""
-        url_host = url.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0].lower()
-        try:
-            detection = await engine.detect_web_server(server, url_host=url_host)
-            suggested = detection.get("suggested_path")
-            if suggested and suggested.startswith("/") and ".." not in suggested and "\x00" not in suggested:
-                log_path = suggested
-                await db.update_website(website["id"], {"log_path": suggested})
-                logger.info("Auto-detected log path %s for website %s", suggested, website.get("name"))
-        except Exception as exc:
-            logger.debug("Log path auto-detection failed for %s: %s", website.get("name"), exc)
-
-    logger.info("ANALYTICS: server=%s log_path=%r website=%s",
-                server.get("name"), log_path, website.get("name") if website else None)
-    result = await engine.get_analytics(server, days=days, log_path=log_path)
-    # Annotate top IPs with cached geo data (non-blocking; misses stay bare)
-    for entry in result.get("top_ips", []):
-        try:
-            geo = await db.va_geo_get(entry["name"])
-            if geo and geo.get("country"):
-                entry["geo"] = {
-                    "country": geo.get("country", ""),
-                    "city": geo.get("city", ""),
-                    "org": geo.get("org", ""),
-                }
-        except Exception:
-            pass
-    return {"ok": True, **result}
-
-
-# ── Reports ──────────────────────────────────────────────────────────────────
-
-@app.get("/api/reports/summary")
-async def api_reports_summary(request: Request):
-    """Overview report data for all targets."""
-    await _require_auth_or_401(request)
-    days = max(1, min(int(request.query_params.get("days", "7")), 365))
-    data = await build_report_data(db, engine, "overview", days)
-    return {"ok": True, **data}
-
-
-@app.get("/api/reports/detail/{target_type}/{target_id}")
-async def api_reports_detail(request: Request, target_type: str, target_id: int):
-    """Drillable detail report for a single target."""
-    await _require_auth_or_401(request)
-    if target_type not in ("server", "website", "service"):
-        raise HTTPException(400, "target_type must be server, website, or service")
-    days = max(1, min(int(request.query_params.get("days", "7")), 365))
-
-    if target_type == "server":
-        targets = {s["id"]: s["name"] for s in await db.list_servers()}
-    elif target_type == "website":
-        targets = {w["id"]: w["name"] for w in await db.list_websites()}
-    else:
-        targets = {s["id"]: s["name"] for s in await db.list_services()}
-    target_name = targets.get(target_id, f"#{target_id}")
-
-    daily_raw = await db.get_daily_summary(target_type, target_id, days)
-    hourly_raw = await db.get_hourly_summary(target_type, target_id, min(days, 3))
-    timeline_raw = await db.get_status_timeline(target_type, target_id, days)
-    incidents_raw = await db.get_incidents_for_period(days, target_type, target_id)
-    incidents = [{**inc, "target_name": target_name} for inc in incidents_raw]
-
-    daily_data = [
-        {
-            "date": d["day"],
-            "uptime_pct": d["uptime_pct"],
-            "avg_response": d["avg_response"],
-            "min_response": d["min_response"],
-            "max_response": d["max_response"],
-            "checks": d["checks"],
-            "up_checks": d["up_count"],
-            "down_checks": d["checks"] - d["up_count"],
-        }
-        for d in daily_raw
-    ]
-    hourly_data = [
-        {
-            "hour": int(h["hour"].split(" ")[1].split(":")[0]),
-            "avg_response": h["avg_response"],
-            "checks": h["checks"],
-        }
-        for h in hourly_raw
-    ]
-    recent_checks = [
-        {
-            "timestamp": t["checked_at"],
-            "status": t["status"],
-            "response_time": t["response_time"],
-        }
-        for t in timeline_raw[:50]
-    ]
-
-    total_checks = sum(d["checks"] for d in daily_data)
-    up_checks = sum(d["up_checks"] for d in daily_data)
-    all_avg = [d["avg_response"] for d in daily_data if d["avg_response"] is not None]
-    all_max = [d["max_response"] for d in daily_data if d["max_response"] is not None]
-    totals = {
-        "uptime_pct": round(up_checks / total_checks * 100, 2) if total_checks else 100.0,
-        "total_checks": total_checks,
-        "avg_response": round(sum(all_avg) / len(all_avg), 2) if all_avg else None,
-        "max_response": max(all_max) if all_max else None,
-        "total_incidents": len(incidents),
-    }
-
-    return {
-        "ok": True,
-        "target_type": target_type,
-        "target_id": target_id,
-        "target_name": target_name,
-        "days": days,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "totals": totals,
-        "daily_data": daily_data,
-        "hourly_data": hourly_data,
-        "recent_checks": recent_checks,
-        "incidents": incidents,
-    }
-
-
-@app.get("/api/reports/incidents")
-async def api_reports_incidents(request: Request):
-    """Incident report, optionally filtered by target."""
-    await _require_auth_or_401(request)
-    days = max(1, min(int(request.query_params.get("days", "7")), 365))
-    tt = request.query_params.get("target_type")
-    tid_str = request.query_params.get("target_id")
-    tid = int(tid_str) if tid_str else None
-    if tt and tt not in ("server", "website", "service"):
-        raise HTTPException(400, "target_type must be server, website, or service")
-    data = await build_report_data(db, engine, "incidents", days, tt, tid)
-    return {"ok": True, **data}
-
-
-@app.get("/api/reports/bans")
-async def api_reports_bans(request: Request):
-    """Fail2ban report across all servers."""
-    await _require_auth_or_401(request)
-    days = max(1, min(int(request.query_params.get("days", "7")), 365))
-    data = await build_report_data(db, engine, "bans", days)
-    return {"ok": True, **data}
-
-
-@app.get("/api/reports/export")
-async def api_reports_export(request: Request):
-    """Export a report as CSV, HTML, or PDF."""
-    await _require_auth_or_401(request)
-    fmt = request.query_params.get("format", "csv").lower()
-    if fmt not in ("csv", "html", "pdf"):
-        raise HTTPException(400, "format must be csv, html, or pdf")
-    report_type = request.query_params.get("report_type", "overview")
-    days = max(1, min(int(request.query_params.get("days", "7")), 365))
-    tt = request.query_params.get("target_type")
-    tid_str = request.query_params.get("target_id")
-    tid = int(tid_str) if tid_str else None
-
-    data = await build_report_data(db, engine, report_type, days, tt, tid)
-    settings = await db.get_all_settings()
-    title = f"{settings.get('app_title', 'CentienC')} — {report_type.title()} Report"
-
-    if fmt == "csv":
-        content = export_csv(data)
-        return Response(
-            content, media_type="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="centienc-{report_type}-report.csv"'},
-        )
-    elif fmt == "html":
-        content = export_html(data, title)
-        return Response(
-            content, media_type="text/html",
-            headers={"Content-Disposition": f'attachment; filename="centienc-{report_type}-report.html"'},
-        )
-    else:  # pdf
-        content = export_pdf_html(data, title)
-        return HTMLResponse(content)
-
-
-# ═══════════════════════════════════════════════════════════════════
 #  Updates / GitHub releases (no auth — public data)
 # ═══════════════════════════════════════════════════════════════════
 
@@ -1680,376 +1411,6 @@ async def api_updates():
         return result
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
-
-
-# ═══════════════════════════════════════════════════════════════════
-#  Visitor Analytics — JS beacon tracker + live visitor data
-# ═══════════════════════════════════════════════════════════════════
-
-_TRACK_KINDS = {"pv", "beat", "exit", "evt"}
-_track_rate: dict[str, list[float]] = {}
-_geo_inflight: set[str] = set()
-
-_VA_UA_BROWSER = [
-    ("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"),
-    ("Chrome/", "Chrome"), ("Safari/", "Safari"),
-]
-_VA_UA_OS = [
-    ("Windows", "Windows"), ("Android", "Android"), ("iPhone", "iOS"),
-    ("iPad", "iOS"), ("Mac OS X", "macOS"), ("Linux", "Linux"),
-    ("CrOS", "ChromeOS"),
-]
-_VA_BOT_RE = re.compile(
-    r"bot|spider|crawler|slurp|facebookexternal|preview|headless|phantom|"
-    r"selenium|lighthouse|pingdom|uptime|monitor|curl|wget|python-requests|"
-    r"go-http|java/|perl/|libwww|nmap|masscan|zgrab|semrush|ahrefs|mj12bot|"
-    r"dotbot|blexbot|yandex|baiduspider|facebot|twitterbot|applebot|"
-    r"linkedinbot|scaninfo|nuclei|nikto|sqlmap",
-    re.IGNORECASE,
-)
-_VA_MOBILE_RE = re.compile(r"Mobile|Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini", re.IGNORECASE)
-_VA_TABLET_RE = re.compile(r"iPad|Tablet|PlayBook|Silk", re.IGNORECASE)
-
-
-def _va_parse_ua(ua: str) -> tuple[str, str, str]:
-    """Return (device, browser, os) from a User-Agent string."""
-    ua = (ua or "")[:1024]
-    if _VA_TABLET_RE.search(ua):
-        device = "Tablet"
-    elif _VA_MOBILE_RE.search(ua):
-        device = "Mobile"
-    else:
-        device = "Desktop"
-    browser = next((name for token, name in _VA_UA_BROWSER if token in ua), "Other")
-    os_name = next((name for token, name in _VA_UA_OS if token in ua), "Other")
-    return device, browser, os_name
-
-
-def _va_client_ip(request: Request) -> str:
-    """Client IP. Only trusts forwarding headers from loopback proxies."""
-    host = request.client.host if request.client else ""
-    if host in ("127.0.0.1", "::1"):
-        fwd = request.headers.get("x-forwarded-for", "")
-        if fwd:
-            return fwd.split(",")[0].strip()[:45]
-    return host
-
-
-def _va_rate_ok(ip: str) -> bool:
-    now = time.time()
-    hits = [t for t in _track_rate.get(ip, []) if now - t < 60]
-    if len(hits) >= 240:
-        _track_rate[ip] = hits
-        return False
-    hits.append(now)
-    _track_rate[ip] = hits
-    if len(_track_rate) > 10000:
-        for k in [k for k, v in _track_rate.items() if not v or now - v[-1] > 300]:
-            _track_rate.pop(k, None)
-    return True
-
-
-def _va_public_ip(ip: str) -> bool:
-    try:
-        addr = ipaddress.ip_address(ip)
-        return addr.is_global
-    except ValueError:
-        return False
-
-
-async def _va_geo_enrich(ip: str, visitor_id: str, site_id: int) -> None:
-    """Fetch + cache geo data for an IP, then stamp it on the visitor/session."""
-    if ip in _geo_inflight or not _va_public_ip(ip):
-        return
-    _geo_inflight.add(ip)
-    try:
-        cached = await db.va_geo_get(ip)
-        if cached is None or not cached.get("fetched_at"):
-            try:
-                async with httpx.AsyncClient(timeout=5) as client:
-                    r = await client.get(f"https://ipinfo.io/{ip}/json")
-                    data = r.json() if r.status_code == 200 else {}
-            except Exception:
-                data = {}
-            geo = {
-                "country": (data.get("country") or "")[:8],
-                "country_name": (data.get("country_name") or "")[:80],
-                "region": (data.get("region") or "")[:80],
-                "city": (data.get("city") or "")[:80],
-                "org": (data.get("org") or "")[:120],
-            }
-            await db.va_geo_put(ip, geo)
-            cached = geo
-        if cached.get("country") or cached.get("city"):
-            await db.va_set_visitor_geo(visitor_id, site_id, cached)
-    except Exception as exc:
-        logger.debug("VA geo enrich failed for %s: %s", ip, exc)
-    finally:
-        _geo_inflight.discard(ip)
-
-
-@app.get("/centience-track.js")
-async def tracker_js():
-    from fastapi.responses import FileResponse
-    return FileResponse(STATIC_DIR / "centience-track.js", media_type="application/javascript")
-
-
-@app.post("/api/track/{site_key}")
-async def track_ingest(site_key: str, request: Request):
-    """Public beacon endpoint — receives events from centience-track.js."""
-    cl = request.headers.get("content-length")
-    if cl is not None:
-        try:
-            if int(cl) > 16384:
-                raise HTTPException(413, "Payload too large")
-        except ValueError:
-            pass
-    site = await db.va_get_site_by_key(site_key[:64])
-    if not site:
-        raise HTTPException(404, "Unknown tracking site")
-    try:
-        body = await request.json()
-    except Exception:
-        raise HTTPException(400, "Invalid JSON")
-    if not isinstance(body, dict):
-        raise HTTPException(400, "Invalid payload")
-
-    kind = str(body.get("k", ""))[:8]
-    if kind not in _TRACK_KINDS:
-        raise HTTPException(400, "Unknown event kind")
-
-    ip = _va_client_ip(request)
-    if not _va_rate_ok(ip):
-        return {"ok": True}  # silently drop — never punish real visitors
-
-    ua = request.headers.get("user-agent", "")
-    if _VA_BOT_RE.search(ua):
-        return {"ok": True}
-
-    vid = str(body.get("v", ""))[:64]
-    sid = str(body.get("s", ""))[:64]
-    if not vid or not sid:
-        raise HTTPException(400, "Missing visitor/session id")
-
-    device, browser, os_name = _va_parse_ua(ua)
-    site_id = site["id"]
-    raw_path = str(body.get("path", "/"))[:1024]
-    if not raw_path.startswith("/"):
-        raw_path = "/" + raw_path.lstrip("/")
-    # Group pages without query strings (UTMs are captured separately)
-    path = raw_path.split("?", 1)[0] or "/"
-
-    def _f(key: str, default: float = 0.0) -> float:
-        try:
-            v = float(body.get(key, default) or 0)
-            return max(0.0, min(v, 86400 * 7))
-        except (TypeError, ValueError):
-            return default
-
-    def _i(key: str) -> int | None:
-        try:
-            v = int(float(body.get(key, 0) or 0))
-            return max(0, min(v, 600000))
-        except (TypeError, ValueError):
-            return None
-
-    client_ts = body.get("ts")
-    try:
-        client_ms = float(client_ts)
-        if client_ms <= 0 or abs(time.time() * 1000 - client_ms) > 86400000:
-            client_ms = 0
-    except (TypeError, ValueError):
-        client_ms = 0
-
-    visitor_info = {
-        "device": device, "browser": browser, "os": os_name,
-    }
-    await db.va_upsert_visitor(vid, site_id, visitor_info)
-
-    if kind == "pv":
-        await db.va_touch_visitor(vid, site_id)
-        session_info = {
-            "path": path.split("?")[0] or "/",
-            "referrer": str(body.get("ref", ""))[:500],
-            "source": str(body.get("utm_source", ""))[:120],
-            "medium": str(body.get("utm_medium", ""))[:120],
-            "campaign": str(body.get("utm_campaign", ""))[:120],
-            "device": device, "browser": browser, "os": os_name,
-            "screen": str(body.get("screen", ""))[:20],
-            "lang": str(body.get("lang", ""))[:20],
-        }
-        await db.va_upsert_session(sid, site_id, vid, session_info)
-        await db.va_add_pageview(
-            str(body.get("id") or secrets.token_hex(16)), sid, vid, site_id,
-            path, str(body.get("title", ""))[:240], _i("load"),
-            _f("eng"), int(_f("scroll")), False,
-            str(body.get("ref", ""))[:500],
-        )
-        # Kick off geo enrichment in the background (cached per-IP)
-        asyncio.create_task(_va_geo_enrich(ip, vid, site_id))
-    elif kind in ("beat", "exit"):
-        eng = _f("eng")
-        seng = _f("seng") or eng
-        scroll = int(_f("scroll"))
-        exited = kind == "exit"
-        await db.va_update_session_activity(
-            sid, site_id, seng, scroll, path.split("?")[0] or "/", exited,
-            path.split("?")[0] or "/" if exited else "",
-        )
-        await db.va_update_pageview_engagement(
-            sid, site_id, path.split("?")[0] or "/", eng, scroll, exited,
-        )
-    elif kind == "evt":
-        name = re.sub(r"[^a-zA-Z0-9_.:-]", "", str(body.get("name", "")))[:80]
-        if name:
-            await db.va_add_event(
-                str(body.get("id") or secrets.token_hex(16)), sid, site_id,
-                name, str(body.get("value", ""))[:253],
-            )
-
-    return {"ok": True}
-
-
-def _va_hours(request: Request, default: int = 168) -> int:
-    try:
-        return max(1, min(int(request.query_params.get("hours", default)), 24 * 365))
-    except ValueError:
-        return default
-
-
-def _va_site_param(request: Request) -> int:
-    try:
-        return int(request.query_params.get("site_id", "0"))
-    except ValueError:
-        return 0
-
-
-@app.get("/api/va/sites")
-async def va_sites_list(request: Request):
-    await _require_auth_or_401(request)
-    return {"ok": True, "sites": await db.va_list_sites()}
-
-
-@app.post("/api/va/sites")
-async def va_sites_create(request: Request):
-    await _require_auth_or_401(request)
-    try:
-        body = await request.json()
-    except Exception:
-        raise HTTPException(400, "Invalid JSON")
-    name = str(body.get("name", "")).strip()[:120]
-    domain = str(body.get("domain", "")).strip()[:253]
-    if not name or not domain:
-        raise HTTPException(400, "name and domain are required")
-    site_key = secrets.token_urlsafe(18)
-    sid = await db.va_add_site(name, domain, site_key)
-    return {"ok": True, "id": sid, "site_key": site_key}
-
-
-@app.put("/api/va/sites/{site_id}")
-async def va_sites_update(site_id: int, request: Request):
-    await _require_auth_or_401(request)
-    try:
-        body = await request.json()
-    except Exception:
-        raise HTTPException(400, "Invalid JSON")
-    data: dict[str, Any] = {}
-    if "name" in body:
-        data["name"] = str(body["name"])[:120]
-    if "domain" in body:
-        data["domain"] = str(body["domain"])[:253]
-    if "enabled" in body:
-        data["enabled"] = 1 if body["enabled"] else 0
-    if "rotate_key" in body and body["rotate_key"]:
-        data["site_key"] = secrets.token_urlsafe(18)
-    if not data:
-        raise HTTPException(400, "Nothing to update")
-    await db.va_update_site(site_id, data)
-    site = await db.va_get_site(site_id)
-    return {"ok": True, "site": site}
-
-
-@app.delete("/api/va/sites/{site_id}")
-async def va_sites_delete(site_id: int, request: Request):
-    await _require_auth_or_401(request)
-    await db.va_delete_site(site_id)
-    return {"ok": True}
-
-
-@app.get("/api/va/live")
-async def va_live(request: Request):
-    """Currently-active visitors (heartbeat within the last 90 seconds)."""
-    await _require_auth_or_401(request)
-    site_id = _va_site_param(request)
-    if not site_id:
-        raise HTTPException(400, "site_id is required")
-    sessions = await db.va_live_sessions(site_id)
-    now = time.time()
-    out = []
-    for s in sessions:
-        try:
-            from datetime import datetime, timezone
-            last = datetime.strptime(
-                s["last_seen_at"], "%Y-%m-%dT%H:%M:%S.%fZ"
-            ).replace(tzinfo=timezone.utc).timestamp()
-        except Exception:
-            last = now - 30
-        out.append({
-            "id": s["id"], "visitor_id": s["visitor_id"],
-            "path": s.get("current_path") or s.get("entry_path") or "/",
-            "entry_path": s.get("entry_path", ""),
-            "started_at": s.get("started_at", ""),
-            "last_seen_at": s.get("last_seen_at", ""),
-            "seconds_ago": max(0, int(now - last)),
-            "page_count": s.get("page_count", 0),
-            "engaged_seconds": s.get("engaged_seconds", 0),
-            "max_scroll": s.get("max_scroll", 0),
-            "country": s.get("country", ""), "city": s.get("city", ""),
-            "device": s.get("device", ""), "browser": s.get("browser", ""),
-            "os": s.get("os", ""), "screen": s.get("screen", ""),
-            "source": s.get("source", ""), "medium": s.get("medium", ""),
-            "campaign": s.get("campaign", ""), "referrer": s.get("referrer", ""),
-        })
-    return {"ok": True, "live": out, "count": len(out)}
-
-
-@app.get("/api/va/data")
-async def va_data(request: Request):
-    """Aggregated visitor analytics for a tracked site and period."""
-    await _require_auth_or_401(request)
-    site_id = _va_site_param(request)
-    if not site_id:
-        raise HTTPException(400, "site_id is required")
-    hours = _va_hours(request)
-    summary, pages, sessions = await asyncio.gather(
-        db.va_summary(site_id, hours),
-        db.va_page_stats(site_id, hours),
-        db.va_session_list(site_id, hours, limit=100),
-    )
-    breakdowns = await asyncio.gather(*[
-        db.va_breakdown(site_id, hours, col)
-        for col in ("device", "browser", "os", "country", "city", "source", "medium")
-    ])
-    keys = ("device", "browser", "os", "country", "city", "source", "medium")
-    breakdown = dict(zip(keys, breakdowns))
-    minutes = await db.va_minute_counts(site_id, minutes=60)
-    return {
-        "ok": True, "hours": hours, "summary": summary, "pages": pages,
-        "sessions": sessions, "breakdowns": breakdown, "minutes": minutes,
-    }
-
-
-@app.post("/api/va/cleanup")
-async def va_cleanup(request: Request):
-    await _require_auth_or_401(request)
-    try:
-        body = await request.json()
-        days = int(body.get("days", 90))
-    except Exception:
-        days = 90
-    days = max(7, min(days, 365))
-    removed = await db.va_cleanup(days)
-    return {"ok": True, "removed": removed}
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -2261,25 +1622,208 @@ async def badge_target(slug: str, target_key: str):
                     headers={"Cache-Control": "public, max-age=60"})
 
 
-@app.get("/api/ai-insight")
-async def ai_insight(request: Request):
-    """Latest AI-generated infrastructure insight (empty until generated)."""
-    await _require_auth_or_401(request)
-    text = await db.get_setting("ai_insight", "")
-    ts = await db.get_setting("ai_insight_ts", "0")
-    configured = bool(os.environ.get("CENTIENT_DEEPSEEK_API_KEY"))
-    return {"ok": True, "text": text, "ts": float(ts or 0), "configured": configured}
+
+# ═══════════════════════════════════════════════════════════════════
+#  Pro License — key activation, wheel auto-install, status
+# ═══════════════════════════════════════════════════════════════════
+
+_LICENSE_SERVER = os.environ.get(
+    "CENTIENT_LICENSE_URL", "https://centienc.joshuagoth.com/license"
+).rstrip("/")
 
 
-@app.post("/api/ai-insight/refresh")
-async def ai_insight_refresh(request: Request):
-    """Force-regenerate the AI insight now."""
+async def _try_register_pro(application, db_, engine_) -> bool:
+    """Load the closed-source centienc-pro wheel if installed + licensed."""
+    try:
+        import centienc_pro
+        return bool(await centienc_pro.register_pro(application, db=db_, engine=engine_))
+    except ImportError:
+        return False
+    except Exception as exc:
+        logger.warning("centienc_pro registration failed: %s", exc)
+        return False
+
+
+def _schedule_restart() -> None:
+    """Restart the app via PM2/systemd/SIGHUP after a wheel install."""
+    import subprocess
+    import sys
+
+    async def _do_restart():
+        await asyncio.sleep(1)
+        try:
+            for name in ("centienc", "centient"):
+                r = subprocess.run(["pm2", "reload", name, "--update-env"],
+                                   capture_output=True, timeout=15)
+                if r.returncode == 0:
+                    return
+        except Exception:
+            pass
+        try:
+            for svc in ("centienc", "centient"):
+                r = subprocess.run(["sudo", "systemctl", "restart", svc],
+                                   capture_output=True, timeout=10)
+                if r.returncode == 0:
+                    return
+        except Exception:
+            pass
+        import signal
+        os.kill(os.getpid(), signal.SIGHUP)
+
+    asyncio.create_task(_do_restart())
+
+
+async def _install_pro_wheel(key: str) -> tuple[bool, str]:
+    """Download the pro wheel from the license server and pip-install it."""
+    import subprocess
+    import sys
+    import tempfile
+
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            r = await client.get(f"{_LICENSE_SERVER}/pro-wheel/{key}")
+            if r.status_code != 200:
+                return False, f"wheel download failed (HTTP {r.status_code})"
+            wheel_bytes = r.content
+            cd = r.headers.get("content-disposition", "")
+            fname = ""
+            if "filename=" in cd:
+                fname = cd.split("filename=")[-1].strip().strip('"')
+    except Exception as exc:
+        return False, f"wheel download error: {exc}"
+
+    if b"PK" not in wheel_bytes[:4]:
+        return False, "license server returned an unexpected payload"
+    if not fname.endswith(".whl") or fname.count("-") < 4:
+        fname = "centienc_pro-0.0.0-py3-none-any.whl"
+    wheel_path = os.path.join(tempfile.gettempdir(), fname)
+    with open(wheel_path, "wb") as fh:
+        fh.write(wheel_bytes)
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--no-cache-dir", wheel_path],
+            capture_output=True, text=True, timeout=300,
+        )
+        if proc.returncode != 0:
+            return False, (proc.stderr or "pip install failed")[-400:]
+        return True, "installed"
+    except subprocess.TimeoutExpired:
+        return False, "pip install timed out"
+    finally:
+        try:
+            os.unlink(wheel_path)
+        except OSError:
+            pass
+
+
+@app.get("/api/license/status")
+async def license_status_api(request: Request):
     await _require_auth_or_401(request)
-    if not os.environ.get("CENTIENT_DEEPSEEK_API_KEY"):
-        raise HTTPException(400, "CENTIENT_DEEPSEEK_API_KEY is not configured")
-    await db.set_setting("ai_insight_ts", "0")
-    await engine._maybe_generate_insight()
-    return {"ok": True, "text": await db.get_setting("ai_insight", "")}
+    key = (await db.get_setting("pro_license_key", "") or "").strip()
+    st = _pro_status()
+    return {
+        "configured": bool(key),
+        "key_hint": (key[:9] + "…" + key[-4:]) if len(key) > 16 else ("•••" if key else ""),
+        **st,
+    }
+
+
+@app.post("/api/license/activate")
+async def license_activate(request: Request):
+    """Validate a CentienC Pro key, install the wheel if needed, activate."""
+    await _require_auth_or_401(request)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    key = (body.get("key") or "").strip()
+    if not key:
+        raise HTTPException(400, "License key is required")
+
+    # 1. Validate against the license server
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            r = await client.get(f"{_LICENSE_SERVER}/validate/{key}")
+            data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+    except Exception as exc:
+        raise HTTPException(502, f"License server unreachable: {exc}")
+    if r.status_code != 200 or not data.get("valid"):
+        raise HTTPException(400, data.get("message") or "Invalid or expired license key")
+
+    # 2. Persist the key
+    await db.set_setting("pro_license_key", key)
+
+    # 3. If the wheel is already importable, activate immediately (no restart)
+    try:
+        import centienc_pro
+        ok = await centienc_pro.register_pro(app, db=db, engine=engine)
+        if ok:
+            return {"ok": True, "active": True, "restart_required": False,
+                    "plan": data.get("plan") or data.get("tier")}
+    except ImportError:
+        pass
+    except Exception as exc:
+        logger.warning("pro register after key save failed: %s", exc)
+
+    # 4. Wheel not installed — download + pip install, then restart
+    installed, detail = await _install_pro_wheel(key)
+    if not installed:
+        # keep the key stored; user can retry install from Admin
+        return {"ok": False, "error": f"License valid but install failed: {detail}",
+                "key_saved": True}
+    _schedule_restart()
+    return {"ok": True, "active": False, "restart_required": True,
+            "message": "CentienC Pro installed — restarting to activate features."}
+
+
+@app.post("/api/license/install")
+async def license_install(request: Request):
+    """(Re)install the pro wheel for an already-saved key, then restart."""
+    await _require_auth_or_401(request)
+    key = (await db.get_setting("pro_license_key", "") or "").strip()
+    if not key:
+        raise HTTPException(400, "No license key configured")
+    installed, detail = await _install_pro_wheel(key)
+    if not installed:
+        raise HTTPException(500, f"Install failed: {detail}")
+    _schedule_restart()
+    return {"ok": True, "restart_required": True,
+            "message": "CentienC Pro installed — restarting."}
+
+
+@app.post("/api/license/deactivate")
+async def license_deactivate(request: Request):
+    await _require_auth_or_401(request)
+    await db.set_setting("pro_license_key", "")
+    await db.set_setting("pro_last_validated", "")
+    try:
+        import centienc_pro
+        await centienc_pro.deactivate()
+    except Exception:
+        pass
+    return {"ok": True, "active": False}
+
+
+@app.post("/api/license/trial")
+async def license_trial(request: Request):
+    """Request a 14-day Pro trial key — forwarded to the license server."""
+    await _require_auth_or_401(request)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    email = (body.get("email") or "").strip()
+    if not email or "@" not in email:
+        raise HTTPException(400, "A valid email is required for the trial")
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            r = await client.post(f"{_LICENSE_SERVER}/trial-key", json={"email": email})
+            data = r.json()
+    except Exception as exc:
+        raise HTTPException(502, f"License server unreachable: {exc}")
+    if r.status_code != 200:
+        raise HTTPException(r.status_code, data.get("detail") or "Trial request failed")
+    return {"ok": True, "message": "Trial key sent — check your email and paste it below."}
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -2292,6 +1836,7 @@ async def health():
         "ok": True,
         "version": __version__,
         "product": "CentienC",
+        "license": _pro_status(),
     }
 
 
