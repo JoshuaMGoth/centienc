@@ -101,6 +101,17 @@ def _db() -> sqlite3.Connection:
         )
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_tokens_stripe ON download_tokens(stripe_id)")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS pro_activations (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            key_text     TEXT NOT NULL,
+            instance_id  TEXT NOT NULL,
+            activated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            last_seen    TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(key_text, instance_id)
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_activations_key ON pro_activations(key_text)")
     conn.commit()
     return conn
 
@@ -317,6 +328,76 @@ async def validate_license(key: str):
     """Public endpoint — validate a license key."""
     result = _validate_key(key)
     return {"ok": True, **result}
+
+
+MAX_ACTIVATIONS = int(os.environ.get("MAX_ACTIVATIONS", "2"))
+
+
+@app.post("/activate")
+async def activate_license(payload: dict):
+    """Claim an activation seat for a license key.
+
+    The wheel calls this on startup and each revalidation. Each unique
+    instance_id consumes one of MAX_ACTIVATIONS seats; repeat calls from
+    the same instance are idempotent (last_seen refresh).
+    """
+    key = (payload.get("key") or "").strip()
+    instance_id = (payload.get("instance_id") or "").strip()
+    if not key or not instance_id:
+        raise HTTPException(400, "key and instance_id are required")
+    result = _validate_key(key)
+    if not result.get("valid"):
+        return {"ok": True, "valid": False, **result}
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT id FROM pro_activations WHERE key_text=? AND instance_id=?",
+            (key, instance_id),
+        ).fetchone()
+        if row:
+            conn.execute(
+                "UPDATE pro_activations SET last_seen=datetime('now') WHERE id=?",
+                (row["id"],),
+            )
+            seats = conn.execute(
+                "SELECT COUNT(*) c FROM pro_activations WHERE key_text=?", (key,)
+            ).fetchone()["c"]
+        else:
+            seats = conn.execute(
+                "SELECT COUNT(*) c FROM pro_activations WHERE key_text=?", (key,)
+            ).fetchone()["c"]
+            if seats >= MAX_ACTIVATIONS:
+                return {
+                    "ok": True, "valid": False,
+                    "message": f"Activation limit reached ({MAX_ACTIVATIONS} installs per license). "
+                               "Deactivate an existing install or contact support.",
+                    "seats_used": seats, "seats_max": MAX_ACTIVATIONS,
+                }
+            conn.execute(
+                "INSERT INTO pro_activations (key_text, instance_id) VALUES (?,?)",
+                (key, instance_id),
+            )
+            seats += 1
+    return {
+        "ok": True, "valid": True,
+        "tier": result.get("tier"), "expires": result.get("expires"),
+        "seats_used": seats, "seats_max": MAX_ACTIVATIONS,
+        "message": "License valid",
+    }
+
+
+@app.post("/deactivate")
+async def deactivate_license(payload: dict):
+    """Release an activation seat (e.g. server decommissioned)."""
+    key = (payload.get("key") or "").strip()
+    instance_id = (payload.get("instance_id") or "").strip()
+    if not key or not instance_id:
+        raise HTTPException(400, "key and instance_id are required")
+    with _db() as conn:
+        conn.execute(
+            "DELETE FROM pro_activations WHERE key_text=? AND instance_id=?",
+            (key, instance_id),
+        )
+    return {"ok": True}
 
 
 @app.get("/pro-wheel/{key}")
