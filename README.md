@@ -148,6 +148,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/JoshuaMGoth/centienc/main/in
 
 All installers are also available at **[joshuagoth.com/downloads/centienc](https://joshuagoth.com/downloads/centienc/)**.
 
+### Install from RIOT
+
+If you run [RIOT](https://riotready.pro) (Rapid Inventory of Things), its **Add-ons** page can install CentienC on any inventoried server with one click — RIOT runs the universal installer over SSH, then you paste the CentienC URL into **Settings → CentienC Monitoring** and get the dashboard inside RIOT plus live CPU/memory/disk stats on matching device pages.
+
 ---
 
 ## Configuration
