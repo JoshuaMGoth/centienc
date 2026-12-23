@@ -609,7 +609,14 @@ class MonitorEngine:
             "connect_timeout": 8,
         }
 
-        if key_path:
+        if key_path and password:
+            # Both configured (the add-server wizard pre-fills the CentienC key
+            # path): try the key, then fall back to the password so a host
+            # without the CentienC key installed can still be monitored.
+            connect_kwargs["client_keys"] = [key_path]
+            connect_kwargs["password"] = password
+            connect_kwargs["preferred_auth"] = "publickey,password,keyboard-interactive"
+        elif key_path:
             # Key-based auth: use only the specified key, no SSH agent fallback
             connect_kwargs["client_keys"] = [key_path]
             connect_kwargs["preferred_auth"] = "publickey"
