@@ -101,6 +101,11 @@ async def _build_overview_payload() -> dict[str, Any]:
 
     db_pve_nodes = await database.list_proxmox_nodes()
     cache_ids = {n["id"] for n in overview.get("proxmox_nodes", [])}
+    db_by_id = {node["id"]: node for node in db_pve_nodes}
+    for cached in overview.get("proxmox_nodes", []):
+        stored = db_by_id.get(cached["id"]) or {}
+        cached.setdefault("host", stored.get("host"))
+        cached.setdefault("port", stored.get("port"))
     for node in db_pve_nodes:
         if node["id"] not in cache_ids:
             cache = monitor_engine.status_cache.get(f"proxmox:{node['id']}", {})
@@ -110,7 +115,9 @@ async def _build_overview_payload() -> dict[str, Any]:
             node["node_status"] = cache.get("node_status", {})
             node["last_update"] = cache.get("last_update")
             node["error"] = cache.get("error")
-            overview["proxmox_nodes"].append(node)
+            # Raw rows hold the API token secret and SSH password; this
+            # endpoint is public, so never return them.
+            overview["proxmox_nodes"].append(_sanitize_proxmox_node(node))
 
     return {
         **overview,

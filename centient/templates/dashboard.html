@@ -78,6 +78,11 @@ body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);co
 .ct-bar .cb-fill{height:100%;border-radius:4px;transition:width .6s ease}
 .ct-bar .cb-val{width:36px;text-align:right;font-size:.72em;color:var(--text2);font-variant-numeric:tabular-nums}
 .ct-card .ct-meta{display:flex;gap:14px;margin-top:8px;font-size:.75em;color:var(--text2)}
+.pve-node{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;padding:10px 16px;margin-top:6px;background:var(--surface);border:1px solid var(--card-border);border-radius:12px}
+.pve-node-name{display:flex;align-items:center;gap:8px;font-weight:700}
+.pve-node-host{font-size:.78em;font-weight:400;color:var(--text2)}
+.pve-node-stats{display:flex;flex-wrap:wrap;gap:14px;font-size:.82em;color:var(--text2)}
+.pve-empty{grid-column:1/-1;padding:4px 16px 8px;font-size:.85em;color:var(--text2)}
 .ct-card .ct-status{font-size:.72em;font-weight:600;padding:2px 8px;border-radius:10px}
 .ct-card .ct-status.running{background:rgba(52,199,89,.18);color:#34C759}
 .ct-card .ct-status.stopped{background:rgba(255,59,48,.18);color:#FF3B30}
@@ -643,27 +648,30 @@ function renderProxmox(nodes){
     const title=document.getElementById('pveTitle'),el=document.getElementById('ctCards');
     if(!nodes.length){title.style.display='none';el.innerHTML='';return}
     title.style.display='block';
-    const all=[];
-    for(const n of nodes){for(const c of(n.containers||[]))all.push({...c,type:'CT',node:n.name});for(const v of(n.vms||[]))all.push({...v,type:'VM',node:n.name})}
-    title.textContent=nodes.length===1?'Proxmox — '+nodes[0].name:'Proxmox Nodes';
-    if(!all.length){
-        /* Show node status cards even when there are no guests */
-        el.innerHTML=nodes.map(n=>{
-            const st=n.status||n.live_status||'unknown';
-            const stC=st==='up'?'var(--green)':st==='down'?'var(--red)':'var(--text2)';
-            const ns=n.node_status||{};
-            const cpu=ns.cpu!=null?ns.cpu+'%':'--';
-            const mem=ns.mem_used&&ns.mem_total?Math.round(ns.mem_used/ns.mem_total*100)+'%':'--';
-            const up=ns.uptime?fmtUp(ns.uptime):'--';
-            const err=n.error?'<div style="margin-top:8px;font-size:.8em;color:var(--yellow);line-height:1.4">⚠ '+esc(n.error)+'</div>':'';
-            return '<div class="ct-card" style="min-width:280px"><div class="ct-header"><div><div class="ct-name">'+esc(n.name||'Node')+'</div><div style="font-size:.8em;color:var(--text2)">'+esc(n.host||'')+':'+( n.port||8006)+'</div></div><div style="display:flex;gap:6px;align-items:center"><span class="ct-status '+(st==='up'?'running':'stopped')+'" style="color:'+stC+'">'+st+'</span></div></div><div style="padding:12px 16px;font-size:.88em;color:var(--text2)">CPU: '+cpu+' · Memory: '+mem+' · Uptime: '+up+'<br>No containers or VMs found on this node.'+err+'</div></div>';
-        }).join('');
-        return;
-    }
-    el.innerHTML=all.map(g=>{
-        const cpu=g.cpu_pct||0,mem=g.mem_pct||0,disk=g.disk_pct||0,up=g.uptime?fmtUp(g.uptime):'--';
-        const ip=g.ipv4||'--';
-        return '<div class="ct-card"><div class="ct-header"><div><div class="ct-name">'+esc(g.name)+'</div></div><div style="display:flex;gap:6px;align-items:center"><span class="ct-status '+g.status+'">'+g.status+'</span><span class="ct-id">'+g.type+' '+g.vmid+'</span></div></div><div class="ct-bars"><div class="ct-bar"><span class="cb-label">CPU</span><div class="cb-track"><div class="cb-fill" style="width:'+cpu+'%;background:'+fc(cpu)+'"></div></div><span class="cb-val">'+cpu+'%</span></div><div class="ct-bar"><span class="cb-label">RAM</span><div class="cb-track"><div class="cb-fill" style="width:'+mem+'%;background:'+fc(mem)+'"></div></div><span class="cb-val">'+mem+'%</span></div><div class="ct-bar"><span class="cb-label">Disk</span><div class="cb-track"><div class="cb-fill" style="width:'+disk+'%;background:'+fc(disk)+'"></div></div><span class="cb-val">'+disk+'%</span></div></div><div class="ct-meta"><span>⏱ '+up+'</span><span>IPv4: '+esc(ip)+'</span></div></div>';
+    let total=0,running=0;
+    for(const n of nodes){const g=(n.containers||[]).concat(n.vms||[]);total+=g.length;running+=g.filter(x=>x.status==='running').length}
+    title.textContent=nodes.length===1?'Proxmox — '+nodes[0].name:'Proxmox — '+nodes.length+' hosts · '+running+'/'+total+' guests running';
+    const sorted=[...nodes].sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),undefined,{numeric:true}));
+    el.innerHTML=sorted.map(n=>{
+        const st=n.status||n.live_status||'unknown';
+        const stC=st==='up'?'var(--green)':st==='down'?'var(--red)':'var(--text2)';
+        const ns=n.node_status||{};
+        const cpu=ns.cpu!=null?ns.cpu+'%':'--';
+        const mem=ns.mem_used&&ns.mem_total?Math.round(ns.mem_used/ns.mem_total*100)+'%':'--';
+        const up=ns.uptime?fmtUp(ns.uptime):'--';
+        const guests=[];
+        for(const c of(n.containers||[]))guests.push({...c,type:'CT'});
+        for(const v of(n.vms||[]))guests.push({...v,type:'VM'});
+        guests.sort((a,b)=>(a.vmid||0)-(b.vmid||0));
+        const run=guests.filter(g=>g.status==='running').length;
+        const err=n.error?'<span style="color:var(--yellow)">⚠ '+esc(n.error)+'</span>':'';
+        const head='<div class="pve-node"><div class="pve-node-name"><span class="pill-dot '+(st==='up'?'on':st==='down'?'off':'unknown')+'"></span>'+esc(n.name||'Node')+'<span class="pve-node-host">'+esc(n.host||'')+':'+(n.port||8006)+'</span><span class="ct-status '+(st==='up'?'running':'stopped')+'" style="color:'+stC+'">'+esc(st)+'</span></div><div class="pve-node-stats"><span>CPU '+cpu+'</span><span>RAM '+mem+'</span><span>⏱ '+up+'</span><span>'+run+'/'+guests.length+' running</span>'+err+'</div></div>';
+        const cards=guests.length?guests.map(g=>{
+            const cpu=g.cpu_pct||0,mem=g.mem_pct||0,disk=g.disk_pct||0,up=g.uptime?fmtUp(g.uptime):'--';
+            const ip=g.ipv4||'--';
+            return '<div class="ct-card"><div class="ct-header"><div><div class="ct-name">'+esc(g.name)+'</div></div><div style="display:flex;gap:6px;align-items:center"><span class="ct-status '+esc(g.status)+'">'+esc(g.status)+'</span><span class="ct-id">'+g.type+' '+g.vmid+'</span></div></div><div class="ct-bars"><div class="ct-bar"><span class="cb-label">CPU</span><div class="cb-track"><div class="cb-fill" style="width:'+cpu+'%;background:'+fc(cpu)+'"></div></div><span class="cb-val">'+cpu+'%</span></div><div class="ct-bar"><span class="cb-label">RAM</span><div class="cb-track"><div class="cb-fill" style="width:'+mem+'%;background:'+fc(mem)+'"></div></div><span class="cb-val">'+mem+'%</span></div><div class="ct-bar"><span class="cb-label">Disk</span><div class="cb-track"><div class="cb-fill" style="width:'+disk+'%;background:'+fc(disk)+'"></div></div><span class="cb-val">'+disk+'%</span></div></div><div class="ct-meta"><span>⏱ '+up+'</span><span>IPv4: '+esc(ip)+'</span></div></div>';
+        }).join(''):'<div class="pve-empty">No containers or VMs found on this host.</div>';
+        return head+cards;
     }).join('');
 }
 

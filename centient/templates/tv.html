@@ -189,7 +189,7 @@ function render(data){
   let pm2T=0,pm2O=0;for(const sv of servers){const p=(sv.ssh||{}).pm2||[];pm2T+=p.length;pm2O+=p.filter(x=>x.status==='online').length}
   document.getElementById('m-pm2').textContent=pm2O;
   document.getElementById('m-pm2-sub').textContent=pm2O+'/'+pm2T;
-  let ctT=0,ctR=0;for(const n of pve){const c=n.containers||[];ctT+=c.length;ctR+=c.filter(x=>x.status==='running').length}
+  let ctT=0,ctR=0;for(const n of pve){const c=(n.containers||[]).concat(n.vms||[]);ctT+=c.length;ctR+=c.filter(x=>x.status==='running').length}
   document.getElementById('m-ct').textContent=ctR;
   document.getElementById('m-ct-sub').textContent=ctR+'/'+ctT;
   document.getElementById('m-banned').textContent=fb.total_banned||0;
@@ -222,7 +222,7 @@ function render(data){
     document.getElementById('pvePanel').style.display='flex';
     document.getElementById('ctGrid').innerHTML=all.map(g=>{
       const cpu=g.cpu_pct||0,mem=g.mem_pct||0;
-      return '<div class="tv-ct"><div class="ct-head"><span class="ct-name">'+esc(g.name)+'</span><span class="ct-tag">'+g.type+' '+g.vmid+'</span></div><div class="bar"><div class="fill" style="width:'+cpu+'%;background:'+fc(cpu)+'"></div></div><div class="bar"><div class="fill" style="width:'+mem+'%;background:'+fc(mem)+'"></div></div></div>';
+      return '<div class="tv-ct"><div class="ct-head"><span class="ct-name">'+esc(g.name)+'</span><span class="ct-tag">'+(pve.length>1?esc(g.node)+' · ':'')+g.type+' '+g.vmid+'</span></div><div class="bar"><div class="fill" style="width:'+cpu+'%;background:'+fc(cpu)+'"></div></div><div class="bar"><div class="fill" style="width:'+mem+'%;background:'+fc(mem)+'"></div></div></div>';
     }).join('');
   }
 

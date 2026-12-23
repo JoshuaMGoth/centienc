@@ -177,7 +177,7 @@ async function render(data){
   document.getElementById('s-up').textContent=up;
   document.getElementById('s-down').textContent=down;
   document.getElementById('s-sites').textContent=websites.length;
-  let ctT=0;for(const n of pve)ctT+=(n.containers||[]).length;
+  let ctT=0;for(const n of pve)ctT+=(n.containers||[]).length+(n.vms||[]).length;
   document.getElementById('s-ct').textContent=ctT;
   let pm2T=0;for(const sv of servers){pm2T+=((sv.ssh||{}).pm2||[]).length}
   document.getElementById('s-pm2').textContent=pm2T;
