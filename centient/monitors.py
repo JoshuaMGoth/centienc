@@ -640,9 +640,11 @@ class MonitorEngine:
         self._ssh_conns[sid] = conn
         return conn
 
-    async def _ssh_cmd(self, conn: asyncssh.SSHClientConnection, cmd: str, timeout: int = 12) -> str:
+    async def _ssh_cmd(self, conn: asyncssh.SSHClientConnection, cmd: str, timeout: int = 12,
+                       stdin: str | None = None) -> str:
         """Run a command over SSH and return stdout."""
-        result = await asyncio.wait_for(conn.run(cmd, check=False), timeout=timeout)
+        kwargs = {} if stdin is None else {"input": stdin}
+        result = await asyncio.wait_for(conn.run(cmd, check=False, **kwargs), timeout=timeout)
         return result.stdout or ""
 
     async def _ssh_sudo_cmd(self, conn: asyncssh.SSHClientConnection, cmd: str,
@@ -651,12 +653,17 @@ class MonitorEngine:
 
         Wraps the command in ``bash -c`` so complex shell constructs
         (sub-shells, pipes, ``||``) survive the sudo wrapper.
+
+        The password goes over the SSH channel's stdin. It must never be part of
+        the command line, which every user on the remote host can read with ``ps``.
         """
         import shlex
         if sudo_pass:
-            remote = f'echo {shlex.quote(sudo_pass)} | sudo -S bash -c {shlex.quote(cmd)} 2>/dev/null'
-        else:
-            remote = f'sudo bash -c {shlex.quote(cmd)} 2>/dev/null'
+            # The command itself gets no stdin, so it can never read the password
+            # when sudo did not need to ask for it.
+            remote = f"sudo -S -p '' bash -c {shlex.quote('exec </dev/null; ' + cmd)} 2>/dev/null"
+            return await self._ssh_cmd(conn, remote, timeout, stdin=sudo_pass + "\n")
+        remote = f'sudo bash -c {shlex.quote(cmd)} 2>/dev/null'
         return await self._ssh_cmd(conn, remote, timeout)
 
     async def discover_nginx_sites(self, server: dict[str, Any]) -> list[dict[str, str]]:
