@@ -292,6 +292,7 @@ body{font-family:'Inter','Segoe UI',Tahoma,Geneva,Verdana,sans-serif;background:
 /* ── Responsive ── */
 @media(max-width:900px){.grid{grid-template-columns:1fr}.header{flex-direction:column;gap:8px;text-align:center}.site-cards{grid-template-columns:1fr 1fr}.server-pills{flex-direction:column}.ct-cards{grid-template-columns:1fr}.charts-grid{grid-template-columns:1fr}.tables-grid{grid-template-columns:1fr}.tv-body{grid-template-columns:1fr}.tv-metrics{grid-template-columns:repeat(4,1fr)}.admin-shell{flex-direction:column}.admin-sidebar{width:100%;border-right:none;border-bottom:1px solid #1E3055}.admin-sidebar nav{display:flex;flex-wrap:wrap;padding:8px}.admin-sidebar nav a{padding:6px 12px;border-left:none;border-bottom:2px solid transparent}.admin-sidebar nav a.active{border-bottom-color:#2D7FF9}}
 @media(max-width:600px){.site-cards{grid-template-columns:1fr}.metrics-strip{grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:6px;padding:10px 12px}.mc{padding:8px 6px}.mc-val{font-size:1.3em}.header{padding:12px 14px}.header h1{font-size:1.15em}.grid{padding:0 12px 14px;gap:10px}.card{padding:12px}.server-pill{min-width:0;padding:10px 12px}.ri{display:none}.rsite{width:70px;font-size:.72em}.rt{width:44px;font-size:.72em}.rm{width:28px;font-size:.72em}.rp{font-size:.75em}.sgrid{grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:4px}.sp{padding:5px 8px;font-size:.72em}.sc-val{font-size:1em}.slist{max-height:140px;font-size:.72em}.nav-tabs{gap:2px}.nav-tab{padding:4px 8px;font-size:.72em}}
+.dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.4)}
 </style>
 </head>
 <body>
@@ -389,9 +390,9 @@ body{font-family:'Inter','Segoe UI',Tahoma,Geneva,Verdana,sans-serif;background:
       <div style="margin-top:14px">
         <strong style="color:#FF3B30;font-size:.85em">Banned IPs</strong>
         <div class="slist" style="max-height:80px;margin-top:4px">
-          <div class="ban">185.220.101.34 — brute-force SSH — 2h ago</div>
-          <div class="ban">45.148.10.72 — wp-login spam — 5h ago</div>
-          <div class="ban">193.106.191.50 — directory traversal — 1d ago</div>
+          <div class="ban">198.51.100.34 — brute-force SSH — 2h ago</div>
+          <div class="ban">198.51.100.72 — wp-login spam — 5h ago</div>
+          <div class="ban">198.51.100.50 — directory traversal — 1d ago</div>
         </div>
       </div>
       <div style="margin-top:10px">
@@ -528,7 +529,7 @@ body{font-family:'Inter','Segoe UI',Tahoma,Geneva,Verdana,sans-serif;background:
   <div class="an-controls">
     <div>
       <label>Server:</label>
-      <select id="anServer"><option>Web Server (5.183.9.216)</option></select>
+      <select id="anServer"><option>Web Server (203.0.113.10)</option></select>
     </div>
     <div>
       <label>Period:</label>
@@ -636,9 +637,9 @@ body{font-family:'Inter','Segoe UI',Tahoma,Geneva,Verdana,sans-serif;background:
           <table class="admin-tbl">
             <thead><tr><th>Name</th><th>Hostname</th><th>Port</th><th>SSH User</th><th>Monitoring</th><th>Status</th></tr></thead>
             <tbody>
-              <tr><td><strong>Web Server</strong></td><td style="font-family:monospace;font-size:12px">5.183.9.216</td><td>22</td><td>deploy</td><td style="font-size:11px">SYS · PM2 · SVC · NGX · F2B</td><td style="color:#34C759;font-weight:600">up</td></tr>
-              <tr><td><strong>Database Server</strong></td><td style="font-family:monospace;font-size:12px">10.10.10.20</td><td>22</td><td>root</td><td style="font-size:11px">SYS · SVC</td><td style="color:#34C759;font-weight:600">up</td></tr>
-              <tr><td><strong>Proxmox Node</strong></td><td style="font-family:monospace;font-size:12px">10.10.10.5</td><td>22</td><td>root</td><td style="font-size:11px">SYS · SVC</td><td style="color:#34C759;font-weight:600">up</td></tr>
+              <tr><td><strong>Web Server</strong></td><td style="font-family:monospace;font-size:12px">203.0.113.10</td><td>22</td><td>deploy</td><td style="font-size:11px">SYS · PM2 · SVC · NGX · F2B</td><td style="color:#34C759;font-weight:600">up</td></tr>
+              <tr><td><strong>Database Server</strong></td><td style="font-family:monospace;font-size:12px">192.168.50.20</td><td>22</td><td>root</td><td style="font-size:11px">SYS · SVC</td><td style="color:#34C759;font-weight:600">up</td></tr>
+              <tr><td><strong>Proxmox Node</strong></td><td style="font-family:monospace;font-size:12px">192.168.50.5</td><td>22</td><td>root</td><td style="font-size:11px">SYS · SVC</td><td style="color:#34C759;font-weight:600">up</td></tr>
             </tbody>
           </table>
         </div>
@@ -708,7 +709,7 @@ body{font-family:'Inter','Segoe UI',Tahoma,Geneva,Verdana,sans-serif;background:
           <h3>🖧 Nodes <span class="demo-badge">DEMO</span></h3>
           <table class="admin-tbl">
             <thead><tr><th>Name</th><th>Host</th><th>Node</th><th>User</th><th>Status</th></tr></thead>
-            <tbody><tr><td>pve-01</td><td>10.10.10.5:8006</td><td>pve</td><td>root@pam</td><td style="color:#34C759;font-weight:600">up</td></tr></tbody>
+            <tbody><tr><td>pve-01</td><td>192.168.50.5:8006</td><td>pve</td><td>root@pam</td><td style="color:#34C759;font-weight:600">up</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -797,9 +798,9 @@ function showAdminPage(page,btn){
    SHARED DATA
    ═══════════════════════════════════════════════ */
 const containers=[
-  {ctid:100,name:'CentienC',os:'Debian 12',ip:'10.10.10.50',status:'running',cpu:6,ram:24,disk:11,uptime:'43d 7h 12m'},
-  {ctid:101,name:'nginx-proxy',os:'Debian 12',ip:'10.10.10.51',status:'running',cpu:18,ram:38,disk:32,uptime:'43d 7h 12m'},
-  {ctid:102,name:'pihole-dns',os:'Ubuntu 22.04',ip:'10.10.10.52',status:'running',cpu:4,ram:15,disk:7,uptime:'43d 7h 12m'},
+  {ctid:100,name:'CentienC',os:'Debian 12',ip:'192.168.50.50',status:'running',cpu:6,ram:24,disk:11,uptime:'43d 7h 12m'},
+  {ctid:101,name:'nginx-proxy',os:'Debian 12',ip:'192.168.50.51',status:'running',cpu:18,ram:38,disk:32,uptime:'43d 7h 12m'},
+  {ctid:102,name:'pihole-dns',os:'Ubuntu 22.04',ip:'192.168.50.52',status:'running',cpu:4,ram:15,disk:7,uptime:'43d 7h 12m'},
 ];
 
 const sites=[
@@ -822,7 +823,7 @@ const pm2Data=[
 
 const feedPaths=['/','about','/api/v1/users','/api/v1/posts','/docs/getting-started','/blog/new-release','/login','/api/auth/token','/api/v1/search?q=test','/static/app.js','/css/main.css','/images/logo.png','/api/v1/health','/admin/settings','/api/v1/notifications','/sitemap.xml','/robots.txt','/api/v1/upload','/blog/rss.xml','/api/v1/comments'];
 const feedSites=['MainSite.com','API Gateway','Documentation','Blog','Admin Panel'];
-const feedIPs=['142.250.80.46','151.101.1.140','104.26.10.78','172.67.182.31','93.184.216.34','185.199.108.133','76.76.21.21','13.107.42.14','35.186.224.25','198.51.100.42'];
+const feedIPs=['203.0.113.46','203.0.113.140','203.0.113.78','203.0.113.31','203.0.113.34','185.199.108.133','76.76.21.21','13.107.42.14','203.0.113.25','198.51.100.42'];
 
 /* ═══════════════════════════════════════════════
    DASHBOARD
@@ -1021,16 +1022,16 @@ function renderTV(){
    MAP VIEW
    ═══════════════════════════════════════════════ */
 const mapServers=[
-  {name:'Web Server',lat:34.05,lng:-118.24,city:'Los Angeles, CA',ip:'5.183.9.216',cpu:'0.24',mem:'34.2%',disk:'28.1%',conns:18},
-  {name:'Database Server',lat:40.71,lng:-74.01,city:'New York, NY',ip:'10.10.10.20',cpu:'0.08',mem:'52.6%',disk:'41.3%',conns:6},
-  {name:'Proxmox Node',lat:32.78,lng:-96.80,city:'Dallas, TX',ip:'10.10.10.5',cpu:'0.38',mem:'61.4%',disk:'22.7%',conns:3},
+  {name:'Web Server',lat:34.05,lng:-118.24,city:'Los Angeles, CA',ip:'203.0.113.10',cpu:'0.24',mem:'34.2%',disk:'28.1%',conns:18},
+  {name:'Database Server',lat:40.71,lng:-74.01,city:'New York, NY',ip:'192.168.50.20',cpu:'0.08',mem:'52.6%',disk:'41.3%',conns:6},
+  {name:'Proxmox Node',lat:32.78,lng:-96.80,city:'Dallas, TX',ip:'192.168.50.5',cpu:'0.38',mem:'61.4%',disk:'22.7%',conns:3},
 ];
 
 function initMap(){
   const map=L.map('demoMap',{zoomControl:false}).setView([38,-96],4);
   L.control.zoom({position:'bottomright'}).addTo(map);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{
-    attribution:'&copy; OSM &copy; CARTO',subdomains:'abcd',maxZoom:19
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+    attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',maxZoom:19,className:'dark-tiles'
   }).addTo(map);
 
   mapServers.forEach(s=>{
@@ -1111,7 +1112,7 @@ function buildAnalyticsCharts(){
   // Tables
   const topics=[{name:'Homelab',c:2100},{name:'Proxmox',c:1650},{name:'Docker',c:1200},{name:'Networking',c:890},{name:'Security',c:720},{name:'Linux',c:650},{name:'Self-hosting',c:520},{name:'Monitoring',c:410}];
   const referrers=[{name:'google.com',c:3200},{name:'reddit.com',c:1400},{name:'github.com',c:890},{name:'twitter.com',c:540},{name:'hn.algolia.com',c:380},{name:'discord.com',c:220}];
-  const ips=[{name:'142.250.80.46',c:420},{name:'151.101.1.140',c:380},{name:'104.26.10.78',c:290},{name:'172.67.182.31',c:240},{name:'93.184.216.34',c:180},{name:'35.186.224.25',c:120}];
+  const ips=[{name:'203.0.113.46',c:420},{name:'203.0.113.140',c:380},{name:'203.0.113.78',c:290},{name:'203.0.113.31',c:240},{name:'203.0.113.34',c:180},{name:'203.0.113.25',c:120}];
 
   function buildTable(id,rows,colLabel){
     const max=rows[0].c;
